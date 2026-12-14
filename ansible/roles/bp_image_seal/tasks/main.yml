@@ -10,7 +10,7 @@
 - name: Stop on a deployed VM unless forced
   ansible.builtin.fail:
     msg: |-
-      무엇이: 이 VM은 이미 배포된 서버로 보입니다 (발견: {{ bp_image_seal_found | join(', ') }}).
+      [E8] 무엇이: 이 VM은 이미 배포된 서버로 보입니다 (발견: {{ bp_image_seal_found | join(', ') }}).
       왜: {{ '봉인은 DB 데이터, SSH 키, 네트워크 설정을 지워 운영 중인 서버를 망가뜨립니다.' }}
       다음 할 일: 골든 이미지를 만드는 깨끗한 빌드 VM에서 실행하세요. 정말 필요하면 --force를 붙여 다시 실행하세요.
   vars:

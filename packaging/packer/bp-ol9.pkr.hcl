@@ -85,14 +85,21 @@ build {
 
   # Pack git-tracked files of the tool directories only (untracked files and molecule scenarios stay out).
   provisioner "shell-local" {
+    execute_command = ["bash", "-o", "pipefail", "-c", "{{ .Vars }} {{ .Script }}"]
     inline = [
       "cd ${local.repo_root} && git ls-files -z -- ${local.tool_dirs} ':!ansible/roles/*/molecule' | tar --null -T - -czf ${abspath(local.tool_tar)}",
+      "test -s ${abspath(local.tool_tar)} && tar -tzf ${abspath(local.tool_tar)} | grep -q .",
     ]
   }
 
   provisioner "file" {
     source      = local.tool_tar
     destination = "/root/bp-deploy-src.tar.gz"
+  }
+
+  # The host-side archive is no longer needed once uploaded.
+  provisioner "shell-local" {
+    inline = ["rm -f ${abspath(local.tool_tar)}"]
   }
 
   # The tool tree is unpacked straight into its final place /opt/bp-deploy (no staging directory is left behind).

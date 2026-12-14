@@ -248,14 +248,14 @@ def test_image_tools_refuse_deployed_vm_without_force(
     import build_config
 
     monkeypatch.setattr(build_config, "check_os", lambda *a, **k: [])
+    monkeypatch.setattr(build_config, "check_build_config", lambda *a, **k: [])
     argv = [str(build)] if name == "bp-image-build" else []
     assert module.main(argv) == 8
     err = capsys.readouterr().err
     assert "무엇이" in err and "왜" in err and "다음 할 일" in err and "--force" in err
     assert calls == []
-    assert module.main(["--force"] + argv) in (0, 2)  # 2 only if build.yaml is rejected by the check, never 8
-    if name == "bp-image-seal":
-        assert calls and calls[0]["extra_vars"]["bp_image_force"] == "true"
+    assert module.main(["--force"] + argv) == 0
+    assert len(calls) == 1 and calls[0]["extra_vars"]["bp_image_force"] == "true"
 
 
 def test_guard_allows_clean_vm_and_verify(tmp_path: Path) -> None:
