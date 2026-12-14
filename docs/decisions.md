@@ -13,3 +13,21 @@
 - D-09 2026-12-14 [0단계] 저장소는 Windows 폴더(`BP Client`)에서 시작해 GitHub 비공개 저장소로 관리 — CLAUDE.md는 WSL 안쪽 경로를 전제하나 실제 폴더는 OneDrive 아래 Windows 경로였음. WSL로 clone해서 쓰는 것을 권장.
 - D-10 2026-12-14 [0단계] 응답 파일이 아닌 환경 검사 결과는 `ENV-` 접두어 ID를 씀(`ENV-AVX`) — 설계서는 F05·검토 화면의 AVX 검사를 WARN으로만 적고 ID가 없음.
 - D-11 2026-12-14 [0단계] 배포 관리자 프로젝트 옵션에 `vmware_input`(ovf_properties, seed_iso, guestinfo)을 둠 — 설계서 개정판의 ESXi 단독 입력 경로(seed ISO 또는 guestinfo.bp.*)를 화면에서 고르게 하기 위함.
+- D-12 2026-12-14 [1단계 input] `answer.yaml`에 선택 블록 `options`(`mongo_auth`, `monit`, `snmp_source`, `influxdb`, `sip_alt_port`)와 `site.search_domain`을 둠 — inventory.md의 `bp_options`·`bp_search_domain`에 응답 파일 출처가 없음. `ovf.py`는 `bp.opt.*`·`bp.search_domain`에서 채움.
+- D-13 2026-12-14 [1단계 input] 필수 필드 누락·형식 오류도 V-01로 보고 — 설계서에 별도 ID가 없고 계약은 V-01~V-32만 허용.
+- D-14 2026-12-14 [1단계 input] V-11은 서로 다른 Sentinel 정확히 3대, V-04는 VIP가 호스트 IP가 아니고 `cluster_cidr` 안인지도 검사 — catalog의 quorum 2 고정.
+- D-15 2026-12-14 [1단계 input] `keyfile_b64` = mongod keyfile 텍스트의 base64, keyfile 텍스트 = HKDF 96바이트의 base64 — 한 번 디코드하면 유효한 keyfile.
+- D-16 2026-12-14 [1단계 input] `bp_positions`에는 `config-db`, `reporting-db`, `mongo`, `redis`만 둠 — Sentinel·config-server는 위치 개념이 없음.
+- D-17 2026-12-14 [1단계 input] OVF 속성에 사이트명·토폴로지·슬롯이 없으므로 `ovf.py`는 `site.name = public_hostname`, 토폴로지는 범주 3 슬롯 키 집합으로 추정, 슬롯이 없으면 `single / aio` — 설계서 속성 표에 해당 키가 없어 새 키를 만들지 않음(OI-28). 마스터 키 입력(사이트명)이 모든 VM에서 같아 지문 비교에는 영향 없음.
+- D-18 2026-12-14 [1단계 image] 이미지 빌드 입력 `build.yaml` 스키마(`schema_version`, `bp_version`, `build`, `os_release`, `repo_mode`, `rpms`, `packages`, `optional_rpms`, `font_rpms`, `repo_overrides`)와 검사 ID `IMG-xx`를 정함 — 설계서에 파일 이름만 있음.
+- D-19 2026-12-14 [1단계 image] `ovf:transport="com.vmware.guestInfo"`는 `VirtualHardwareSection`에 둠 — OVF 스키마상 위치.
+- D-20 2026-12-14 [1단계 image] `dnf update` 뒤 재부팅은 표시 파일 + `bp-image-build` 종료 코드 7(재부팅 필요)로 처리하고 같은 명령을 다시 실행 — local 연결에서는 `ansible.builtin.reboot`를 쓸 수 없음.
+- D-21 2026-12-14 [1단계 image] 봉인에서 `/root/.ssh/authorized_keys`, `known_hosts`, NM lease, `ifcfg-*`, persistent-net udev 규칙도 지움(`bp_image_seal_remove_files`·`_globs`) — 빌드용 SSH 키와 NIC 식별 정보가 출고되지 않게.
+- D-22 2026-12-14 [1단계 image] `bp.answer_b64`를 OVF 범주 6 "고급"에 선언 — 선언하지 않은 속성은 vCenter가 받지 않음. 설계서 범주는 1~5.
+- D-23 2026-12-14 [1단계 image] 이미지 도구를 `tools/` 아래 Python 모듈(`render_ovf`, `ova_pack`, `seed_iso`, `image_naming` 등) + 실행 파일 `export-qcow2`, `export-ova`, `make-seed-iso`로 나눔 — 설계서 본문과 작업 이름이 둘을 따로 부름.
+- D-24 2026-12-14 [1단계 image] `repo_mode=offline`이면 내려받은 RPM을 `/opt/bp-repo`(createrepo_c)에 두고 `bp-local.repo`만 켬 [추정] — 설계서는 "로컬 저장소 유지"만 적음.
+- D-25 2026-12-14 [1단계 image] 노드 이름 OVF 속성은 `bp.hostname`만 냄 — 설계서 "VMware: OVF 속성" 표의 `bp.node_name`과 "템플릿 사용자 지정 화면" 표의 `bp.hostname`이 다름. `ovf.py`는 둘 다 읽음(OI-29).
+- D-26 2026-12-14 [1단계 manager] 아직 구현하지 않은 API는 HTTP 501 `not_implemented` — 계약 오류 표에 없음, 단계별 구현 전 임시 상태.
+- D-27 2026-12-14 [1단계 manager] 하이퍼바이저 연결 실패는 HTTP 502 `hypervisor_unreachable`, 지문 확인 전 `inventory`는 409 — 계약에 상태 코드가 없음. 지문 확인 전 로그인 정보를 쓰지 않으려는 안전 쪽 해석.
+- D-28 2026-12-14 [1단계 manager] 사이트 암호문구 V-24 위반은 422 `{"error": {"code": "V-24", ...}, "findings": [...]}`, `POST /api/projects`·`/api/hypervisors`는 201 — 계약에 실패 응답·생성 상태 코드가 없음.
+- D-29 2026-12-14 [1단계 lead] VRRP `virtual_router_id` 기본값 51을 `catalog/roles.yaml` `roles.vrrp.default_virtual_router_id`로 둠 — OVF 마법사에 입력 칸이 없음(OI-27).

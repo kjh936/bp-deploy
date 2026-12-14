@@ -72,7 +72,7 @@
 | `bp_interface` | str | `site.interface` | `auto` = 첫 번째 이더넷 장치 |
 | `bp_public_hostname` | str | `site.public_hostname` (v2는 클러스터 값) | |
 | `bp_vip` | dict \| null | `site.vip` | `{address: str, virtual_router_id: int}` |
-| `bp_site_fingerprint` | str | F05 계산 | SHA-256 앞 8자리 hex |
+| `bp_site_fingerprint` | str | F05 계산 | HMAC-SHA256(마스터 키) 앞 8자리 hex (5절). 암호문구가 없으면 SHA-256 |
 | `bp_cluster_name` | str | v2 `clusters[].name` | v1은 `default` |
 | `bp_controller` | str | `cluster.controller` | 기본값 config_db.master |
 | `bp_hosts` | list[dict] | `hosts[]` | `{name, ip, prefix, gateway}`. `/etc/hosts`, iptables용. 이 클러스터 호스트 전부 |
