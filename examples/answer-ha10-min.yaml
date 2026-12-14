@@ -1,0 +1,103 @@
+---
+# Minimum production configuration, 10 hosts (guide H1~H10). Topology ha10-min.
+# Source: docs/design.md "배포 옵션 = 토폴로지 + 슬롯" (ha10-min rows) and catalog/topologies.yaml.
+# Host names are bp-<slot>. Mixed hosts list components explicitly (bp_components is either a
+# list or one preset:<name>, not both).
+schema_version: 1
+site:
+  name: acme-busan
+  mode: ha
+  bp_version: "5.x.y"
+  timezone: UTC
+  domain: bp.local
+  ntp_servers: [10.0.8.1]
+  dns_servers: [10.0.8.2]
+  cluster_cidr: 10.0.8.0/24
+  interface: auto
+  public_hostname: cc-busan.example.com
+  vip:
+    address: 10.0.8.100
+    virtual_router_id: 61
+
+cluster:
+  controller: bp-h3
+  config_servers: [bp-h4, bp-h5, bp-h6]
+  config_db: {master: bp-h3, slave: bp-h4}
+  reporting_db: {master: bp-h7, slave: bp-h8}
+  mongo:
+    replset: rs0
+    members: [bp-h8, bp-h7]     # first member runs rs.initiate()
+    arbiter: bp-h6
+  redis:
+    master_name: mymaster
+    master: bp-h7
+    replica: bp-h8
+    sentinels: [bp-h6, bp-h7, bp-h8]
+  users_auth: [bp-h4, bp-h5, bp-h6]
+  web: [bp-h5, bp-h6]
+
+hosts:
+  - name: bp-h1
+    ip: 10.0.8.31
+    prefix: 24
+    gateway: 10.0.8.1
+    roles: [rtp]
+    bp_components: preset:rtp
+  - name: bp-h2
+    ip: 10.0.8.32
+    prefix: 24
+    gateway: 10.0.8.1
+    roles: [rtp]
+    bp_components: preset:rtp
+  - name: bp-h3
+    ip: 10.0.8.11
+    prefix: 24
+    gateway: 10.0.8.1
+    roles: []
+    bp_components: [SIP Processor, Scenario Engine, DB Access Server, SMS Server, Activity Server,
+                    CRM Server, Dialer, Real-Time Data Provider]
+  - name: bp-h4
+    ip: 10.0.8.12
+    prefix: 24
+    gateway: 10.0.8.1
+    roles: []
+    bp_components: [SIP Processor, Scenario Engine, DB Access Server, SMS Server, Activity Server,
+                    CRM Server, Dialer, Aggregator]
+  - name: bp-h5
+    ip: 10.0.8.21
+    prefix: 24
+    gateway: 10.0.8.1
+    roles: []
+    bp_components: [Router, Agent Server, Stat Server, Agent Web Server, Portal Web Server,
+                    Client Web Server, Email Server, Scheduler]
+  - name: bp-h6
+    ip: 10.0.8.22
+    prefix: 24
+    gateway: 10.0.8.1
+    roles: []
+    bp_components: [Router, Agent Server, Stat Server, Agent Web Server, Portal Web Server,
+                    Client Web Server, Email Server, Provisioning Server]
+  - name: bp-h7
+    ip: 10.0.8.13
+    prefix: 24
+    gateway: 10.0.8.1
+    roles: []
+    bp_components: []
+  - name: bp-h8
+    ip: 10.0.8.14
+    prefix: 24
+    gateway: 10.0.8.1
+    roles: []
+    bp_components: []
+  - name: bp-h9
+    ip: 10.0.8.41
+    prefix: 24
+    gateway: 10.0.8.1
+    roles: [screen]
+    bp_components: preset:screen
+  - name: bp-h10
+    ip: 10.0.8.42
+    prefix: 24
+    gateway: 10.0.8.1
+    roles: [elastic, elastic-sync]
+    bp_components: []

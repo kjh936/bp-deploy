@@ -1,0 +1,4 @@
+---
+# F30 bp_firewall: tasks are implemented in stage 2 (ansible-firstboot).
+# Variables: docs/contracts/inventory.md
+[]

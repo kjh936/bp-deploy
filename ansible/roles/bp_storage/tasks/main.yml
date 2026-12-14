@@ -1,0 +1,4 @@
+---
+# F35 bp_storage: tasks are implemented in stage 2 (ansible-firstboot).
+# Variables: docs/contracts/inventory.md
+[]

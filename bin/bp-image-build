@@ -1,0 +1,6 @@
+#!/usr/bin/env python3
+"""bp-image-build entry point (stage 0 placeholder). Implemented in stage 1/2."""
+import sys
+
+sys.stderr.write("bp-image-build: 아직 구현되지 않았습니다 (0단계 뼈대).\n")
+sys.exit(4)

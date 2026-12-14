@@ -1,0 +1,4 @@
+---
+# F65 bp_web: tasks are implemented in stage 2 (ansible-firstboot).
+# Variables: docs/contracts/inventory.md
+[]

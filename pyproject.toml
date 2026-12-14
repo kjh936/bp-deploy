@@ -1,0 +1,19 @@
+[project]
+name = "bp-deploy"
+version = "0.0.0"
+description = "Bright Pattern golden image deploy tool"
+requires-python = ">=3.9"
+
+[tool.ruff]
+target-version = "py39"
+line-length = 120
+extend-exclude = ["ansible/collections"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+"manager/**" = ["UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/python"]

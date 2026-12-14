@@ -1,0 +1,4 @@
+---
+# F15 bp_network: tasks are implemented in stage 2 (ansible-firstboot).
+# Variables: docs/contracts/inventory.md
+[]

@@ -1,0 +1,43 @@
+# 미확정 항목 (확인 필요 목록)
+
+기준: `docs/design.md` "미확정 항목과 출처". 코드와 catalog의 `# TODO(BP 확인)` 주석은 이 목록의 항목을 가리킵니다.
+확인되면 `[x]`로 바꾸고 결과와 출처(문서 URL, 담당자 답변 날짜)를 한 줄 덧붙입니다.
+
+## BP에 확인해야 할 것
+
+- [ ] OI-01 골든 이미지(OVA/qcow2) 배포 방식이 라이선스·지원 정책상 허용되는지. 배포 가이드에는 "Ansible 스크립트로 자동화 가능(지원팀 문의)"만 있음.
+- [ ] OI-02 MongoDB 버전: 설치 페이지 7.0 vs 서드파티 페이지 4.4(Power Dialer는 4.4 필수라고 기재). v1은 7.0.
+- [ ] OI-03 `Hosts & Components` 등록을 자동화할 API 유무. 없으면 v1처럼 체크리스트로 수동 등록.
+- [ ] OI-04 Users Auth RPM 이름과 입수처, BP 서비스의 정확한 systemd 이름 목록(`configserver`, `webportal`, `webagentdesktop`, `clientweb`, `agentserver`, `scheduler`, `users-auth`, `elastic_sync`, `listapi` 외). → `catalog/roles.yaml` `bp_autostart_controlled`
+- [ ] OI-05 `dbCreate.sh`가 대화 없이 실행되는지, 다시 실행하면 어떻게 되는지. (F80)
+- [ ] OI-06 호스트 등록(H&C)을 DB 복제 뒤에 해도 되는지 (가이드 설치 순서는 등록이 먼저). 랩 T-07로 확인.
+- [ ] OI-07 새 설치에서 Reporting DB 복제를 덤프 없이 현재 위치부터 걸어도 되는지 (J15).
+- [ ] OI-08 개발기 1대에서 MongoDB를 단일 멤버 replica set으로 돌려도 되는지, Elastic Sync가 replica set을 요구하는지. (설계서 개정판은 single을 rs0 단일 멤버로 정함)
+- [ ] OI-09 16대 구성(솔루션 확장)에서 Redis·Sentinel 권장 배치. → `catalog/topologies.yaml` `ha16-max` (임시: Redis master H15, replica H16, Sentinel H14~H16)
+
+## 환경에서 확인해야 할 것
+
+- [ ] OI-10 `python3-pyyaml`, `python3-jinja2`, `python3-cryptography`가 OL9 저장소에 있는지. ansible-core, python3-PyMySQL, python3-pymongo도 같이 확인하고, 묶어 넣을 컬렉션(community.mysql, community.mongodb) 버전이 OL9의 ansible-core 버전을 지원하는지.
+- [ ] OI-11 vCenter 버전에서 `ovf:configuration`으로 배포 옵션별 속성 표시가 되는지, OVF 속성 문자열 길이 제한.
+- [ ] OI-12 RHCK 전환·SELinux 비활성 명령, `dnf versionlock` 사용이 고객 보안 정책과 맞는지.
+- [ ] OI-13 cluster-join용 SSH 키(`from=` 제한, root 접속)가 고객 보안 정책에 맞는지.
+- [ ] OI-14 배포 관리자: 고객 KVM 호스트에 SSH 계정(libvirt 그룹 또는 sudo)을 받을 수 있는지, 대상 ESXi가 API 쓰기를 허용하는 라이선스인지, 사내 코드 서명 인증서가 있는지, 백신이 PyInstaller exe를 막지 않는지.
+
+## 0단계에서 추가된 [추정] 값 (catalog·계약)
+
+설계서에 값이 없어 리드가 임시로 정한 것입니다. 랩 또는 BP 확인 후 catalog 값만 바꾸면 됩니다.
+
+- [ ] OI-15 `ha10-min`의 `config_servers` 순서(첫 cfgserver 호스트 = h4).
+- [ ] OI-16 `ha16-max`의 Mongo `rs.initiate` 대상(h16)과 web 역할 위치(h11, h12).
+- [ ] OI-17 `elastic` 슬롯 디스크 200GB를 데이터 디스크로 볼지 전체로 볼지.
+- [ ] OI-18 `vrrp` priority 150/100/50, `mongo_priority` member 1·arbiter 0, `mariadb_server_id` 순번을 1부터 셀지.
+- [ ] OI-19 `keepalived.auth_pass` 길이(VRRP PASS 인증 8자 제한).
+
+## 설계서 개정판(bp-deploy-claude-kit)에서 [추정]·확인 필요로 표시된 것
+
+- [ ] OI-20 RTP 포트 범위: Firewalls 40000-65535 vs Port Usage 40000-60000. → `catalog/roles.yaml` `rtp_port_range` (기본 넓은 쪽)
+- [ ] OI-21 remi Redis 모듈 스트림 이름(`@redis:remi-7.2`)과 설치 후 7.2 이상 여부. 빌드 때 `dnf module list`로 확인 (B40)
+- [ ] OI-22 Scrypt(n=2^17) 계산 시간이 이미지 사양에서 1초 안팎인지 측정 (F05, 배포 관리자)
+- [ ] OI-23 ESXi 단독 호스트에서 `guestinfo.bp.*` extraConfig로 값이 VM 안에 전달되는지 (T-21)
+- [ ] OI-24 KVM에서 만든 이미지를 VMware에서 띄울 때 initramfs에 `vmw_pvscsi`·`vmxnet3`가 들어 있는지 (`lsinitrd`, T-12)
+- [ ] OI-25 `aio-full` 개발기 사양과 InfluxDB 8088 비활성 확인 (T-15)
