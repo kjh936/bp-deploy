@@ -15,15 +15,30 @@ neither of which fits a malformed command line. argparse exits with 2 by default
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
+import re
 import sys
+import time
 import traceback
+from pathlib import Path
 from typing import Any
 
 from . import derive
 from . import inputs as inputs_mod
-from .errors import EXIT_NO_INPUT, EXIT_OK, EXIT_PEER, EXIT_STEP_FAILED, EXIT_VALIDATION, BpError
+from . import runner as runner_mod
+from . import status as status_mod
+from .errors import (
+    EXIT_LOCKED,
+    EXIT_NO_INPUT,
+    EXIT_OK,
+    EXIT_OPERATOR,
+    EXIT_PEER,
+    EXIT_STEP_FAILED,
+    EXIT_VALIDATION,
+    BpError,
+)
 from .inventory import build_files, secrets_document, write_inventory
 from .model import load_answer, load_catalog, load_secrets_input
 from .validate import (
@@ -291,8 +306,385 @@ def fingerprints_main(argv: list[str] | None = None) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    commands = {"validate": validate_main, "prepare": prepare_main, "compare-fingerprints": fingerprints_main}
+    commands = {
+        "validate": validate_main,
+        "prepare": prepare_main,
+        "compare-fingerprints": fingerprints_main,
+        "firstboot": firstboot_main,
+        "cluster-join": cluster_join_main,
+        "status": status_main,
+    }
     if not args or args[0] not in commands:
         sys.stderr.write("사용법: python3 -m bpdeploy <validate|prepare|compare-fingerprints> [옵션]\n")
         return EXIT_NO_INPUT
     return commands[args[0]](args[1:])
+
+
+# ---------------------------------------------------------------- bp-firstboot, bp-cluster-join, bp-status
+
+_HEADER_RE = re.compile(r"^\[(F\d\d)(?: [^\]]*)?\] 실패")
+_WHAT_RE = re.compile(r"^무엇이: (.*)$")
+_HINT_RE = re.compile(r"^다음 할 일: (.*)$")
+_WARN_RE = re.compile(r"^WARN (\S+) (.*?): (.*)$")
+
+
+class _Tee:
+    """stderr that also keeps a copy, so the Python step's BpError text can go into state/report files."""
+
+    def __init__(self, target: Any) -> None:
+        self.target = target
+        self.chunks: list[str] = []
+
+    def write(self, text: str) -> int:
+        self.chunks.append(text)
+        return self.target.write(text)
+
+    def flush(self) -> None:
+        self.target.flush()
+
+    @property
+    def text(self) -> str:
+        return "".join(self.chunks)
+
+
+def _split_steps(values: list[str]) -> list[str]:
+    out: list[str] = []
+    for value in values:
+        out += [p.strip().upper() for p in value.split(",") if p.strip()]
+    return out
+
+
+def _bad_steps(steps: list[str], known: list[str]) -> list[str]:
+    return [s for s in steps if s not in known]
+
+
+def _usage_error(message: str, hint: str) -> int:
+    sys.stderr.write(BpError(EXIT_NO_INPUT, message, hint).format() + "\n")
+    return EXIT_NO_INPUT
+
+
+def _finish(
+    paths: runner_mod.Paths,
+    phase: str,
+    rc: int,
+    started_iso: str,
+    started_ts: float,
+    *,
+    check: bool,
+    default_hint: str,
+) -> int:
+    """Translate ansible's exit code (callback files first), keep report.json consistent, tell the operator."""
+    if rc == 127:
+        outcome = runner_mod.Outcome(
+            EXIT_STEP_FAILED,
+            message="ansible-playbook을 찾지 못했습니다.",
+            hint="ansible-core가 설치된 골든 이미지인지 확인하세요(B50).",
+        )
+    else:
+        outcome = runner_mod.translate_exit(rc, paths, phase, started_ts)
+    if not check:
+        runner_mod.sync_report(paths, phase, outcome, started_iso, started_ts)
+    if outcome.code == EXIT_OPERATOR:
+        sys.stderr.write("운영자 확인이 필요합니다(오류 아님). 'bp-status'와 체크리스트를 확인하세요.\n")
+    elif outcome.code != EXIT_OK:
+        sys.stderr.write(runner_mod.render_failure(outcome, paths.log_file(phase), default_hint) + "\n")
+    return outcome.code
+
+
+def _run_python_steps(
+    paths: runner_mod.Paths, prepare_argv: list[str], prepare: Any, *, record: bool, may_reuse: bool
+) -> int:
+    """F00 + F05 through prepare_main. Writes state/F00.json, F05.json and, on failure, report.json."""
+    started_iso, started_ts = runner_mod.now_iso(), time.time()
+    if record:
+        runner_mod.write_step_state(paths, "F00", status="running", started=started_iso, finished=None, duration_s=None)
+    tee = _Tee(sys.stderr)
+    with contextlib.redirect_stderr(tee):  # type: ignore[type-var]
+        code = prepare(prepare_argv)
+    finished = runner_mod.now_iso()
+    duration = round(time.time() - started_ts, 1)
+    lines = tee.text.splitlines()
+    if (
+        code == EXIT_NO_INPUT
+        and may_reuse
+        and paths.inventory.is_file()
+        and (paths.etc / "ansible-secrets.yml").is_file()
+    ):
+        sys.stderr.write("입력(seed ISO, OVF)을 읽지 못해 이전에 만든 /etc/bp-deploy 파일로 계속합니다.\n")
+        return EXIT_OK
+    if code == EXIT_OK:
+        warnings = [
+            {"code": m.group(1), "message": m.group(3)} for m in (_WARN_RE.match(ln) for ln in lines) if m is not None
+        ]
+        if record:
+            for step in runner_mod.PYTHON_STEPS:
+                runner_mod.write_step_state(
+                    paths,
+                    step,
+                    status="done",
+                    started=started_iso,
+                    finished=finished,
+                    duration_s=duration,
+                    warnings=warnings if step == "F05" else None,
+                )
+        return EXIT_OK
+    header = next((m.group(1) for m in (_HEADER_RE.match(ln) for ln in lines) if m is not None), None)
+    step = header or ("F00" if code == EXIT_NO_INPUT else "F05")
+    what = next((m.group(1) for m in (_WHAT_RE.match(ln) for ln in lines) if m is not None), None)
+    hint = next((m.group(1) for m in (_HINT_RE.match(ln) for ln in lines) if m is not None), None)
+    error = {
+        "exit_code": code,
+        "message": what or "입력 수집 또는 검증에 실패했습니다.",
+        "hint": hint or "위 출력을 확인한 뒤 'bp-firstboot'를 다시 실행하세요.",
+    }
+    if record:
+        if step == "F05":
+            runner_mod.write_step_state(
+                paths, "F00", status="done", started=started_iso, finished=finished, duration_s=duration
+            )
+        runner_mod.write_step_state(
+            paths, step, status="failed", started=started_iso, finished=finished, duration_s=duration, error=error
+        )
+        runner_mod.write_report(
+            paths,
+            phase="firstboot",
+            exit_code=code,
+            started=started_iso,
+            finished=finished,
+            duration_s=duration,
+            error=error,
+            failed_step=step,
+            next_action=error["hint"],
+            node_name=runner_mod.read_node_name(paths),
+        )
+    return code
+
+
+def firstboot_main(argv: list[str] | None = None, *, prepare: Any = None) -> int:
+    parser = argparse.ArgumentParser(prog="bp-firstboot", description="이 VM의 first-boot(F00~F90)를 실행합니다.")
+    parser.add_argument(
+        "--rerun", action="append", default=[], metavar="STEP", help="이 단계만 다시 실행(쉼표 구분 가능)"
+    )
+    parser.add_argument(
+        "--force", action="append", default=[], metavar="STEP", help="되돌리기 어려운 단계 허용(예: F80)"
+    )
+    parser.add_argument("--check", action="store_true", help="실제 변경 없이 바뀔 내용만 보기(--check --diff)")
+    parser.add_argument("--debug", action="store_true", help="ansible-playbook을 -vv로 실행")
+    parser.add_argument("--etc-dir", default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--seed-dir", help="이미 마운트된 seed 디렉터리")
+    parser.add_argument("--ovf-xml-file", help="guestinfo.ovfEnv 내용을 담은 파일")
+    parser.add_argument("--catalog-dir", default=None, help="catalog/가 들어 있는 디렉터리")
+    parser.add_argument("--retries", type=int, default=inputs_mod.RETRIES, help="입력 읽기 재시도 횟수")
+    parser.add_argument("--interval", type=float, default=inputs_mod.INTERVAL_SECONDS, help="재시도 간격(초)")
+    args = _parse(parser, argv)
+
+    rerun, force = _split_steps(args.rerun), _split_steps(args.force)
+    bad = _bad_steps(rerun, runner_mod.FIRSTBOOT_STEPS)
+    if bad:
+        return _usage_error(
+            f"알 수 없는 단계입니다: {', '.join(bad)}", "F00, F05, F10 ~ F90 중에서 지정하세요(예: --rerun F45)."
+        )
+    if _bad_steps(force, runner_mod.FIRSTBOOT_STEPS):
+        return _usage_error(
+            "--force에 알 수 없는 단계가 있습니다.", "되돌리기 어려운 단계 ID를 지정하세요(예: --force F80)."
+        )
+
+    paths = runner_mod.Paths()
+    if args.etc_dir:
+        paths.etc = Path(args.etc_dir)
+    lock = runner_mod.Lock(paths.lock)
+    if not lock.acquire():
+        sys.stderr.write(
+            BpError(
+                EXIT_LOCKED,
+                f"다른 bp-deploy 작업이 실행 중입니다({paths.lock} 잠금).",
+                "먼저 실행한 작업이 끝난 뒤 다시 실행하세요. 'bp-status'로 진행 상황을 볼 수 있습니다.",
+            ).format()
+            + "\n"
+        )
+        return EXIT_LOCKED
+    try:
+        started_iso, started_ts = runner_mod.now_iso(), time.time()
+        tags = [s for s in rerun if s not in runner_mod.PYTHON_STEPS]
+        python_only = bool(rerun) and not tags
+        prepare_argv = ["--etc-dir", str(paths.etc), "--retries", str(args.retries), "--interval", str(args.interval)]
+        for opt, value in (
+            ("--seed-dir", args.seed_dir),
+            ("--ovf-xml-file", args.ovf_xml_file),
+            ("--catalog-dir", args.catalog_dir),
+        ):
+            if value:
+                prepare_argv += [opt, value]
+        for step in force:
+            prepare_argv += ["--force", step]
+        code = _run_python_steps(
+            paths,
+            prepare_argv,
+            prepare or prepare_main,
+            record=not args.check,
+            may_reuse=bool(rerun) or args.check,
+        )
+        if code != EXIT_OK or python_only:
+            return code
+        cmd = runner_mod.playbook_command(
+            paths,
+            "firstboot.yml",
+            tags=tags or None,
+            force=force,
+            check=args.check,
+            debug=args.debug,
+            local=True,
+        )
+        env = runner_mod.playbook_env(paths, "firstboot", started=started_iso, check=args.check)
+        rc = runner_mod.run_playbook(cmd, env, paths.ansible_dir)
+        return _finish(
+            paths,
+            "firstboot",
+            rc,
+            started_iso,
+            started_ts,
+            check=args.check,
+            default_hint="로그를 확인해 원인을 고친 뒤 'bp-firstboot --rerun <단계>'를 실행하세요.",
+        )
+    except Exception as exc:  # noqa: BLE001 - entry point maps everything to exit code 4
+        return _unexpected("bp-firstboot", exc)
+    finally:
+        lock.release()
+
+
+def cluster_join_main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="bp-cluster-join", description="컨트롤러에서 클러스터를 연결합니다(J00~J90). single은 --local."
+    )
+    parser.add_argument("--from", dest="from_step", metavar="STEP", help="이 단계부터 실행(예: --from J20)")
+    parser.add_argument("--confirm", metavar="hc", help="H&C 등록을 마친 뒤 J80, J90 실행(--confirm hc)")
+    parser.add_argument("--local", action="store_true", help="single 모드: 이 VM에서 J40, J50, J60, J70만 실행")
+    parser.add_argument("--cluster", metavar="NAME", help="클러스터 하나만 처리(--limit cluster_<NAME>)")
+    parser.add_argument(
+        "--force", action="append", default=[], metavar="STEP", help="되돌리기 어려운 단계 허용(예: J10)"
+    )
+    parser.add_argument("--check", action="store_true", help="실제 변경 없이 바뀔 내용만 보기(--check --diff)")
+    parser.add_argument("--debug", action="store_true", help="ansible-playbook을 -vv로 실행")
+    parser.add_argument("--etc-dir", default=None, help=argparse.SUPPRESS)
+    args = _parse(parser, argv)
+
+    force = _split_steps(args.force)
+    if _bad_steps(force, runner_mod.JOIN_STEPS):
+        return _usage_error(
+            "--force에 알 수 없는 단계가 있습니다.", "되돌리기 어려운 단계 ID를 지정하세요(예: --force J10)."
+        )
+    if args.confirm is not None and args.confirm != "hc":
+        return _usage_error(f"--confirm 값이 올바르지 않습니다: {args.confirm}", "'--confirm hc'만 쓸 수 있습니다.")
+    from_step = args.from_step.upper() if args.from_step else None
+    if from_step is not None and from_step not in runner_mod.JOIN_STEPS:
+        return _usage_error(f"알 수 없는 단계입니다: {from_step}", "J00 ~ J90 중에서 지정하세요(예: --from J20).")
+    if sum(bool(x) for x in (args.confirm, from_step, args.local)) > 1:
+        return _usage_error("--from, --confirm, --local은 함께 쓸 수 없습니다.", "하나만 지정하세요.")
+    if args.cluster is not None and not re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?", args.cluster):
+        return _usage_error(
+            "--cluster 이름이 올바르지 않습니다.", "응답 파일 clusters[].name과 같은 소문자 이름을 쓰세요."
+        )
+
+    if args.confirm:
+        tags = list(runner_mod.JOIN_CONFIRM)
+    elif args.local:
+        tags = list(runner_mod.JOIN_LOCAL)
+    elif from_step:
+        order = runner_mod.JOIN_STEPS
+        end = order.index("J70") + 1 if order.index(from_step) <= order.index("J70") else len(order)
+        tags = order[order.index(from_step) : end]
+    else:
+        tags = list(runner_mod.JOIN_BEFORE_CONFIRM)
+
+    paths = runner_mod.Paths()
+    if args.etc_dir:
+        paths.etc = Path(args.etc_dir)
+    if not paths.inventory.is_file():
+        sys.stderr.write(
+            BpError(
+                EXIT_NO_INPUT,
+                f"inventory({paths.inventory})가 없습니다. 이 VM에서 first-boot가 끝나지 않았습니다.",
+                "'bp-status'로 first-boot 상태를 확인하고, 끝난 뒤 다시 실행하세요.",
+            ).format()
+            + "\n"
+        )
+        return EXIT_NO_INPUT
+    lock = runner_mod.Lock(paths.lock)
+    if not lock.acquire():
+        sys.stderr.write(
+            BpError(
+                EXIT_LOCKED,
+                f"다른 bp-deploy 작업이 실행 중입니다({paths.lock} 잠금).",
+                "먼저 실행한 작업이 끝난 뒤 다시 실행하세요. 'bp-status'로 진행 상황을 볼 수 있습니다.",
+            ).format()
+            + "\n"
+        )
+        return EXIT_LOCKED
+    try:
+        if args.confirm or (from_step in runner_mod.JOIN_CONFIRM):
+            j70 = runner_mod.read_states(paths.state_dir)
+            status = next((s.get("status") for s in j70 if s.get("step") == "J70"), None)
+            if status not in ("waiting_operator", "done"):
+                sys.stderr.write(
+                    BpError(
+                        EXIT_STEP_FAILED,
+                        "J70(H&C 체크리스트)이 아직 끝나지 않았습니다.",
+                        "먼저 'bp-cluster-join'을 실행해 J70에서 멈춘 뒤, H&C 등록을 마치고 --confirm hc를 쓰세요.",
+                        step="J80",
+                    ).format()
+                    + "\n"
+                )
+                return EXIT_STEP_FAILED
+        started_iso, started_ts = runner_mod.now_iso(), time.time()
+        extra: dict[str, Any] = {"bp_confirm_hc": bool(args.confirm or from_step in runner_mod.JOIN_CONFIRM)}
+        extra["bp_join_local"] = bool(args.local)
+        if args.cluster:
+            extra["bp_cluster_name"] = args.cluster
+        cmd = runner_mod.playbook_command(
+            paths,
+            "cluster-join.yml",
+            tags=tags,
+            force=force,
+            check=args.check,
+            debug=args.debug,
+            local=args.local,
+            limit=f"cluster_{args.cluster}" if args.cluster else None,
+            extra_vars=extra,
+        )
+        env = runner_mod.playbook_env(paths, "cluster-join", started=started_iso, check=args.check)
+        rc = runner_mod.run_playbook(cmd, env, paths.ansible_dir)
+        return _finish(
+            paths,
+            "cluster-join",
+            rc,
+            started_iso,
+            started_ts,
+            check=args.check,
+            default_hint="로그를 확인해 원인을 고친 뒤 'bp-cluster-join --from <단계>'를 실행하세요.",
+        )
+    except Exception as exc:  # noqa: BLE001 - entry point maps everything to exit code 4
+        return _unexpected("bp-cluster-join", exc)
+    finally:
+        lock.release()
+
+
+def status_main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="bp-status", description="단계별 상태와 로그 위치를 보여 줍니다.")
+    parser.add_argument("--json", action="store_true", help="배포 관리자용 JSON(state.md 3절)")
+    parser.add_argument("--etc-dir", default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--var-dir", default=None, help=argparse.SUPPRESS)
+    args = _parse(parser, argv)
+    paths = runner_mod.Paths()
+    if args.etc_dir:
+        paths.etc = Path(args.etc_dir)
+    if args.var_dir:
+        paths.var = Path(args.var_dir)
+    try:
+        doc = status_mod.collect(paths)
+    except Exception as exc:  # noqa: BLE001
+        return _unexpected("bp-status", exc)
+    if args.json:
+        sys.stdout.write(json.dumps(status_mod.public(doc), ensure_ascii=False, indent=2) + "\n")
+    else:
+        sys.stdout.write(status_mod.render(doc) + "\n")
+    return EXIT_OK

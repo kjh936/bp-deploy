@@ -1,0 +1,17 @@
+[Unit]
+Description=Bright Pattern cluster join for single mode (J40, J50, J60, J70)
+After=network-online.target bp-firstboot.service
+Wants=network-online.target
+ConditionPathExists=!/var/lib/bp-deploy/state/J90.json
+
+[Service]
+Type=oneshot
+ExecStart=/opt/bp-deploy/bin/bp-cluster-join --local
+# exit code 7 = waiting for the operator at J70 (not an error)
+SuccessExitStatus=7
+TimeoutStartSec=infinity
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target
