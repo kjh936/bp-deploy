@@ -1,3 +1,45 @@
 ---
-# F40 bp_config defaults. Put [추정] values here so they can change without code edits.
-{}
+# F40 bp_config defaults. Source: design F40 and "템플릿 → 대상 파일".
+bp_config_catalog_file: "{{ (bp_catalog_dir | default('/opt/bp-deploy/catalog')) ~ '/roles.yaml' }}"
+bp_config_catalog: "{{ lookup('ansible.builtin.file', bp_config_catalog_file) | from_yaml }}"
+bp_config_dir: /etc/servicepattern
+bp_config_owner: spuser
+bp_config_group: spuser
+# [추정] Files hold DB passwords (BP requires them in cfgserver.cfg), so they are not world readable.
+bp_config_mode: "0640"
+bp_config_pem_mode: "0600"
+bp_config_server_port: "{{ bp_config_catalog.roles['config-server'].wait_ports[0] }}"
+bp_config_db_port: "{{ bp_config_catalog.roles['config-db'].wait_ports[0] }}"
+bp_config_mongo_port: "{{ bp_config_catalog.roles.mongo.wait_ports[0] }}"
+bp_config_sentinel_port: "{{ bp_config_catalog.roles.sentinel.wait_ports[0] }}"
+bp_config_db_names:
+  config: sp_config
+  reporting: sp_reporting
+# The temporary self-signed certificate used until J40 replaces it with the shared one.
+bp_config_selfsigned_days: 3650
+bp_config_selfsigned_bits: 2048
+# TODO(BP 확인) [추정] The design names only the file and the key groups (jdbc 1st/2nd, mongodb, redis; webservers.cfg keys).
+# Every key name and the line format below are guesses. Replace them here once BP confirms (docs/open-items.md).
+bp_config_keys:
+  config_server: ConfigServer
+  jdbc_url: jdbc.url
+  jdbc_user: jdbc.user
+  jdbc_password: jdbc.password
+  jdbc_super_user: jdbc.super.user
+  jdbc_super_password: jdbc.super.password
+  reporting_url: reporting.jdbc.url
+  mongodb_hosts: mongodb.hosts
+  mongodb_replset: mongodb.replicaSet
+  mongodb_user: mongodb.user
+  mongodb_password: mongodb.password
+  redis_master_name: redis.masterName
+  redis_sentinels: redis.sentinels
+  redis_user: redis.user
+  redis_password: redis.password
+  redis_admin_user: redis.admin.user
+  redis_admin_password: redis.admin.password
+# webservers.cfg keys from the design; the values are [추정] (nginx terminates TLS and forwards the client address).
+bp_config_webservers:
+  ENABLE_X_FORWARDED_FOR: "true"
+  SECURE_COOKIE: "true"
+  SAME_SITE_COOKIE: "None"

@@ -1,0 +1,13 @@
+---
+- name: Prepare
+  ansible.builtin.import_playbook: ../../../bp_identity/molecule/shared/prepare-common.yml
+
+- name: Install the fake nmcli
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Copy the stub
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../../bp_identity/molecule/shared/files/fake-nmcli.py"
+        dest: /usr/local/bin/nmcli
+        mode: "0755"

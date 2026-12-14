@@ -1,0 +1,154 @@
+---
+# T-19 bench: the whole firstboot.yml against one container. Every external dependency is a stub:
+# nmcli, chronyc, iptables, MariaDB (fake community.mysql modules), mongod, Redis, nginx, dbCreate.sh, BP units.
+- name: Prepare
+  ansible.builtin.import_playbook: ../../../bp_identity/molecule/shared/prepare-common.yml
+  vars:
+    bp_mol_fake_services:
+      - {name: mariadb, port: 3306}
+      - {name: mongod, port: 27017}
+      - {name: chronyd}
+      - {name: configserver}
+      - {name: webportal}
+      - {name: webagentdesktop}
+      - {name: clientweb}
+      - {name: bp-firstboot}
+      - {name: bp-cluster-join-local}
+
+- name: Install the stubs
+  hosts: all
+  gather_facts: false
+  vars:
+    bp_finalize_mol_shared: "{{ playbook_dir }}/../../../bp_identity/molecule/shared/files"
+  tasks:
+    - name: Copy the stub programs
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "/usr/local/bin/{{ item.dest }}"
+        mode: "0755"
+      loop:
+        - {src: "{{ bp_finalize_mol_shared }}/fake-nmcli.py", dest: nmcli}
+        - {src: "{{ bp_finalize_mol_shared }}/fake-chronyc.sh", dest: chronyc}
+        - {src: "{{ bp_finalize_mol_shared }}/fake-iptables.py", dest: iptables}
+        - {src: "{{ bp_finalize_mol_shared }}/fake-iptables.py", dest: iptables-restore}
+        - {src: "{{ playbook_dir }}/../../../bp_redis/molecule/default/files/fake-redis.py", dest: fake-redis}
+
+    - name: Write small stub scripts
+      ansible.builtin.copy:
+        dest: "{{ item.dest }}"
+        mode: "0755"
+        content: "{{ item.content }}"
+      loop:
+        - dest: /usr/local/bin/redis-cli
+          content: "#!/bin/sh\nexec /usr/bin/python3 /usr/local/bin/fake-redis cli \"$@\"\n"
+        - dest: /usr/local/bin/nginx
+          content: "#!/bin/sh\ngrep -q 'upstream bp_portal' /etc/nginx/conf.d/servicepattern.conf\n"
+        - dest: /usr/local/bin/mariadb-install-db
+          content: "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in --datadir=*) d=\"${a#--datadir=}\";; esac; done\nmkdir -p \"$d/mysql\"\n"
+        - dest: /usr/local/bin/mariadb-tzinfo-to-sql
+          content: "#!/bin/sh\necho '-- fake'\n"
+
+    - name: Create the setup directory
+      ansible.builtin.file:
+        path: /usr/lib/servicepattern/setup
+        state: directory
+        mode: "0755"
+
+    - name: Fake dbCreate.sh
+      ansible.builtin.copy:
+        dest: /usr/lib/servicepattern/setup/dbCreate.sh
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          python3 - <<'PY'
+          import json
+          p = "/var/lib/fake-mysql.json"
+          state = json.load(open(p))
+          state["sp_tables"] = 40
+          json.dump(state, open(p, "w"))
+          PY
+
+    - name: Fake kernel parameter file (network-namespaced values only)
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/90-bp.conf
+        mode: "0644"
+        content: |
+          net.ipv4.tcp_syn_retries = 2
+          net.ipv4.ip_local_reserved_ports = 45000-45500
+
+    - name: Create the Redis and iptables units
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}.service"
+        mode: "0644"
+        content: |
+          [Service]
+          Type={{ item.type }}
+          RemainAfterExit={{ item.remain }}
+          ExecStart={{ item.start }}
+          ExecReload={{ item.start }}
+          [Install]
+          WantedBy=multi-user.target
+      loop:
+        - name: redis
+          type: simple
+          remain: "no"
+          start: /usr/bin/python3 /usr/local/bin/fake-redis server 6379 /etc/redis/redis.conf
+        - name: redis-sentinel
+          type: simple
+          remain: "no"
+          start: /usr/bin/python3 /usr/local/bin/fake-redis server 26379 /etc/redis/sentinel.conf sentinel
+        - name: iptables
+          type: oneshot
+          remain: "yes"
+          start: /usr/local/bin/iptables-restore /etc/sysconfig/iptables
+
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+    - name: Enable bp-firstboot like the image does
+      ansible.builtin.systemd:
+        name: bp-firstboot
+        enabled: true
+
+    - name: Create the banner directory
+      ansible.builtin.file:
+        path: /etc/issue.d
+        state: directory
+        mode: "0755"
+
+# vars_files of firstboot.yml is read on the machine that runs ansible-playbook, so the test needs the file there.
+# It holds fake secrets only and is removed by cleanup.yml. An existing real file is never touched.
+- name: Place the fake secrets where firstboot.yml reads them
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Look for an existing file
+      ansible.builtin.slurp:
+        src: /etc/bp-deploy/ansible-secrets.yml
+      register: bp_finalize_mol_existing
+      failed_when: false
+
+    - name: Stop when a real secrets file is there
+      ansible.builtin.fail:
+        msg: /etc/bp-deploy/ansible-secrets.yml exists and is not a molecule fake. Move it away before running the T-19 scenario.
+      when:
+        - bp_finalize_mol_existing.content is defined
+        - "'molecule fake secrets' not in (bp_finalize_mol_existing.content | b64decode)"
+
+    - name: Make sure the directory exists
+      ansible.builtin.file:
+        path: /etc/bp-deploy
+        state: directory
+        mode: "0755"
+
+    - name: Write the fake secrets
+      ansible.builtin.copy:
+        dest: /etc/bp-deploy/ansible-secrets.yml
+        mode: "0600"
+        content: |
+          # molecule fake secrets (removed by cleanup.yml)
+          {{ {'bp_secrets': (lookup('ansible.builtin.file', playbook_dir ~ '/../../../bp_identity/molecule/shared/site_inputs/all.yml')
+                              | from_yaml).bp_secrets} | to_nice_yaml }}
+      no_log: true

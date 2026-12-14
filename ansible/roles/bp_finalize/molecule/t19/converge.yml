@@ -1,0 +1,7 @@
+---
+# firstboot.yml says `connection: local`; the molecule inventory sets ansible_connection, which wins, so the roles run in the container.
+- name: Converge firstboot.yml
+  ansible.builtin.import_playbook: ../../../../playbooks/firstboot.yml
+  vars:
+    bp_identity_unsafe_writes: true
+    bp_finalize_reboot: false

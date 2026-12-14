@@ -1,4 +1,62 @@
 ---
-# F20 bp_time: tasks are implemented in stage 2 (ansible-firstboot).
-# Variables: docs/contracts/inventory.md
-[]
+# F20 time: timezone, chrony.conf, chronyd enable, sync check.
+- name: Set the timezone
+  community.general.timezone:
+    name: "{{ bp_timezone }}"
+  tags: [F20]
+
+- name: Write chrony.conf
+  ansible.builtin.template:
+    src: chrony.conf.j2
+    dest: "{{ bp_time_chrony_conf }}"
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  notify: Restart chronyd
+  tags: [F20]
+
+- name: Enable and start chronyd
+  ansible.builtin.systemd:
+    name: "{{ bp_time_service }}"
+    enabled: true
+    state: started
+  tags: [F20]
+
+- name: Apply a changed chrony.conf now
+  ansible.builtin.meta: flush_handlers
+  tags: [F20]
+
+- name: Wait for clock synchronisation
+  ansible.builtin.command: chronyc tracking
+  register: bp_time_tracking
+  until: bp_time_tracking.stdout is regex('Leap status\s*:\s*Normal')
+  retries: "{{ bp_time_sync_retries }}"
+  delay: "{{ bp_time_sync_delay }}"
+  changed_when: false
+  failed_when: false
+  tags: [F20]
+
+- name: Warn when the clock is not synchronised
+  ansible.builtin.debug:
+    msg: "[WARN F20] 시간 동기화가 끝나지 않았습니다. NTP 서버({{ bp_ntp_servers | join(', ') }})에 닿는지 확인하세요. cluster-join J00에서 다시 검사합니다."
+  when: bp_time_tracking.stdout | default('') is not regex('Leap status\s*:\s*Normal')
+  tags: [F20]
+
+- name: Read the timezone link
+  ansible.builtin.stat:
+    path: /etc/localtime
+  register: bp_time_localtime
+  tags: [F20]
+
+- name: Check the timezone and the service
+  ansible.builtin.assert:
+    that:
+      - bp_time_localtime.stat.lnk_source is search(bp_timezone ~ '$')
+      - bp_time_service in bp_time_catalog.roles.base.services
+    quiet: true
+    fail_msg: |-
+      무엇이: 시간대가 {{ bp_timezone }}(으)로 설정되지 않았습니다.
+      왜: /etc/localtime이 {{ bp_time_localtime.stat.lnk_source | default('링크 아님') }}을(를) 가리킵니다.
+      다음 할 일: 'timedatectl set-timezone {{ bp_timezone }}'을 확인한 뒤 'bp-firstboot --rerun F20'을 실행하세요.
+  tags: [F20]

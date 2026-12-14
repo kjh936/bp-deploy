@@ -1,4 +1,76 @@
 ---
-# F50 bp_mongo: tasks are implemented in stage 2 (ansible-firstboot).
-# Variables: docs/contracts/inventory.md
-[]
+# F50 mongo: mongod.conf, keyfile, service. rs.initiate is J20's job, not this step's.
+- name: Create the MongoDB data directory
+  ansible.builtin.file:
+    path: "{{ bp_mongo_dbpath }}"
+    state: directory
+    owner: "{{ bp_mongo_user }}"
+    group: "{{ bp_mongo_user }}"
+    mode: "0755"
+  tags: [F50]
+
+- name: Create the MongoDB log directory
+  ansible.builtin.file:
+    path: "{{ bp_mongo_logdir }}"
+    state: directory
+    owner: "{{ bp_mongo_user }}"
+    group: "{{ bp_mongo_user }}"
+    mode: "0755"
+  tags: [F50]
+
+- name: Write the replica set keyfile
+  ansible.builtin.copy:
+    content: "{{ bp_secrets.mongo.keyfile_b64 | b64decode }}"
+    dest: "{{ bp_mongo_keyfile }}"
+    owner: "{{ bp_mongo_user }}"
+    group: "{{ bp_mongo_user }}"
+    mode: "0400"
+  no_log: true
+  notify: Restart mongod
+  when: bp_mongo_auth | bool
+  tags: [F50]
+
+- name: Write mongod.conf
+  ansible.builtin.template:
+    src: mongod.conf.j2
+    dest: "{{ bp_mongo_conf }}"
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  notify: Restart mongod
+  tags: [F50]
+
+- name: Apply changed settings before the first start
+  ansible.builtin.meta: flush_handlers
+  tags: [F50]
+
+- name: Enable and start mongod
+  ansible.builtin.systemd:
+    name: "{{ bp_mongo_service }}"
+    enabled: true
+    state: started
+  tags: [F50]
+
+- name: Wait for the MongoDB port
+  ansible.builtin.wait_for:
+    port: "{{ bp_mongo_port }}"
+    sleep: "{{ bp_mongo_port_wait.delay }}"
+    timeout: "{{ bp_mongo_port_wait.timeout }}"
+  tags: [F50]
+
+- name: Read the mongod unit state
+  ansible.builtin.systemd:
+    name: "{{ bp_mongo_service }}"
+  register: bp_mongo_unit
+  tags: [F50]
+
+- name: Check that mongod answers
+  ansible.builtin.assert:
+    that: bp_mongo_unit.status.ActiveState | default('') == 'active'
+    quiet: true
+    fail_msg: |-
+      무엇이: mongod가 {{ bp_mongo_port }} 포트에서 응답하지 않습니다.
+      왜: 서비스가 시작 직후 종료되었습니다(설정 오류 또는 데이터 디렉터리 권한).
+      다음 할 일: 'journalctl -u {{ bp_mongo_service }}'와 {{ bp_mongo_logfile }}을 확인한 뒤 'bp-firstboot --rerun F50'을 실행하세요.
+  tags: [F50]

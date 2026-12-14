@@ -1,3 +1,6 @@
 ---
-# F15 bp_network defaults. Put [추정] values here so they can change without code edits.
-{}
+# F15 bp_network defaults. Source: design F15.
+bp_network_profile_prefix: bp-
+bp_network_nmcli: nmcli
+bp_network_ping_count: 2
+bp_network_ping_timeout: 2

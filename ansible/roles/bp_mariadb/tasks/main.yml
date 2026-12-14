@@ -1,4 +1,165 @@
 ---
-# F45 bp_mariadb: tasks are implemented in stage 2 (ansible-firstboot).
-# Variables: docs/contracts/inventory.md
-[]
+# F45 mariadb: server.cnf, data directory, service, root password, accounts, time zone tables.
+- name: Create the data directory
+  ansible.builtin.file:
+    path: "{{ bp_mariadb_datadir }}"
+    state: directory
+    owner: "{{ bp_mariadb_system_user }}"
+    group: "{{ bp_mariadb_system_user }}"
+    mode: "0755"
+  tags: [F45]
+
+- name: Write server.cnf
+  ansible.builtin.template:
+    src: mariadb-server.cnf.j2
+    dest: "{{ bp_mariadb_conf }}"
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  notify: Restart mariadb
+  tags: [F45]
+
+- name: Initialize the data directory when it is empty
+  ansible.builtin.command: "{{ bp_mariadb_install_db }} --user={{ bp_mariadb_system_user }} --datadir={{ bp_mariadb_datadir }}"
+  args:
+    creates: "{{ bp_mariadb_datadir }}/mysql"
+  tags: [F45]
+
+- name: Apply a changed server.cnf before the first start
+  ansible.builtin.meta: flush_handlers
+  tags: [F45]
+
+- name: Enable and start mariadb
+  ansible.builtin.systemd:
+    name: "{{ bp_mariadb_service }}"
+    enabled: true
+    state: started
+  tags: [F45]
+
+- name: Wait for the MariaDB port
+  ansible.builtin.wait_for:
+    port: "{{ bp_mariadb_port }}"
+    host: "{{ bp_mariadb_login_host }}"
+    sleep: "{{ bp_mariadb_port_wait.delay }}"
+    timeout: "{{ bp_mariadb_port_wait.timeout }}"
+  tags: [F45]
+
+- name: Set the root password (first run uses the local socket without a password)
+  community.mysql.mysql_user:
+    name: root
+    host_all: true
+    password: "{{ bp_secrets.mariadb.root_password }}"
+    check_implicit_admin: true
+    login_user: root
+    login_password: "{{ bp_secrets.mariadb.root_password }}"
+    login_unix_socket: "{{ bp_mariadb_socket }}"
+    column_case_sensitive: true
+  no_log: true
+  tags: [F45]
+
+- name: Remove anonymous users
+  community.mysql.mysql_user:
+    name: ""
+    host_all: true
+    state: absent
+    login_user: root
+    login_password: "{{ bp_secrets.mariadb.root_password }}"
+    login_unix_socket: "{{ bp_mariadb_socket }}"
+    column_case_sensitive: true
+  no_log: true
+  tags: [F45]
+
+- name: Remove the test database
+  community.mysql.mysql_db:
+    name: test
+    state: absent
+    login_user: root
+    login_password: "{{ bp_secrets.mariadb.root_password }}"
+    login_unix_socket: "{{ bp_mariadb_socket }}"
+  no_log: true
+  tags: [F45]
+
+- name: Create the BP accounts
+  community.mysql.mysql_user:
+    name: "{{ item.name }}"
+    host: "{{ item.host }}"
+    password: "{{ bp_secrets.mariadb[item.password_key] }}"
+    priv: "{{ item.priv }}"
+    state: present
+    login_user: root
+    login_password: "{{ bp_secrets.mariadb.root_password }}"
+    login_unix_socket: "{{ bp_mariadb_socket }}"
+    column_case_sensitive: true
+  loop: "{{ bp_mariadb_users }}"
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+  tags: [F45]
+
+- name: Count the time zone names
+  community.mysql.mysql_query:
+    query: "SELECT COUNT(*) AS n FROM mysql.time_zone_name"
+    login_user: root
+    login_password: "{{ bp_secrets.mariadb.root_password }}"
+    login_unix_socket: "{{ bp_mariadb_socket }}"
+  register: bp_mariadb_tz_count
+  changed_when: false
+  no_log: true
+  tags: [F45]
+
+- name: Generate the time zone SQL
+  ansible.builtin.shell:
+    cmd: "set -o pipefail; {{ bp_mariadb_tzinfo_command }} {{ bp_mariadb_zoneinfo }} > {{ bp_mariadb_tz_sql }}"
+    executable: /bin/bash
+  changed_when: true
+  when: bp_mariadb_tz_count.query_result[0][0].n | int == 0
+  tags: [F45]
+
+- name: Load the time zone tables
+  community.mysql.mysql_db:
+    name: mysql
+    state: import
+    target: "{{ bp_mariadb_tz_sql }}"
+    login_user: root
+    login_password: "{{ bp_secrets.mariadb.root_password }}"
+    login_unix_socket: "{{ bp_mariadb_socket }}"
+  no_log: true
+  notify: Restart mariadb
+  when: bp_mariadb_tz_count.query_result[0][0].n | int == 0
+  tags: [F45]
+
+- name: Restart mariadb after loading the time zone tables
+  ansible.builtin.meta: flush_handlers
+  tags: [F45]
+
+- name: Log in as each BP account and read the server id
+  community.mysql.mysql_query:
+    query: "SELECT @@server_id AS server_id"
+    login_user: "{{ item.name }}"
+    login_password: "{{ bp_secrets.mariadb[item.password_key] }}"
+    login_host: "{{ bp_mariadb_login_host }}"
+    login_port: "{{ bp_mariadb_port }}"
+  loop: "{{ bp_mariadb_users }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: bp_mariadb_logins
+  changed_when: false
+  failed_when: false
+  no_log: true
+  tags: [F45]
+
+- name: Check the three accounts and the server id
+  ansible.builtin.assert:
+    that:
+      - item.query_result is defined
+      - item.query_result[0][0].server_id | int == mariadb_server_id | int
+    quiet: true
+    fail_msg: |-
+      무엇이: MariaDB 계정 {{ item.item.name }}(으)로 로그인하지 못했거나 server_id가 {{ mariadb_server_id }}이(가) 아닙니다.
+      왜: 계정 생성이 끝나지 않았거나 server.cnf의 server-id가 적용되지 않았습니다.
+      다음 할 일: 'journalctl -u {{ bp_mariadb_service }}'로 원인을 확인한 뒤 'bp-firstboot --rerun F45'를 실행하세요.
+  loop: "{{ bp_mariadb_logins.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  tags: [F45]

@@ -1,0 +1,20 @@
+# Managed by bp-deploy (F50 mongo). Edit the answer file, not this file.
+systemLog:
+  destination: file
+  logAppend: true
+  path: {{ bp_mongo_logfile }}
+storage:
+  dbPath: {{ bp_mongo_dbpath }}
+  engine: wiredTiger
+processManagement:
+  timeZoneInfo: /usr/share/zoneinfo
+net:
+  port: {{ bp_mongo_port }}
+  bindIp: {{ bp_mongo_bind_ip }}
+replication:
+  replSetName: {{ bp_mongo.replset }}
+{% if bp_mongo_auth | bool %}
+security:
+  keyFile: {{ bp_mongo_keyfile }}
+  authorization: enabled
+{% endif %}

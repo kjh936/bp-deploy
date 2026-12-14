@@ -1,0 +1,24 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Read cfgserver.cfg
+      ansible.builtin.slurp:
+        src: /etc/servicepattern/cfgserver.cfg
+      register: bp_config_mol_cfg
+
+    - name: Read the certificate
+      ansible.builtin.command: openssl x509 -noout -subject -in /etc/servicepattern/server.pem
+      register: bp_config_mol_cert
+      changed_when: false
+
+    - name: Check
+      ansible.builtin.assert:
+        that:
+          - (bp_config_mol_cfg.content | b64decode) is search('jdbc.url.1=jdbc:mysql://bp-node1:3306/sp_config')
+          - (bp_config_mol_cfg.content | b64decode) is not search('jdbc.url.2')
+          - (bp_config_mol_cfg.content | b64decode) is search('mongodb.hosts=bp-node1:27017')
+          - (bp_config_mol_cfg.content | b64decode) is search('redis.sentinels=bp-node1:26379')
+          - (bp_config_mol_cfg.content | b64decode) is not search('mongodb.user')
+          - bp_config_mol_cert.stdout is search('CN *= *bp.example.test')

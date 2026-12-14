@@ -1,0 +1,26 @@
+---
+- name: Verify the T-19 result
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Look at the files of every step
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /etc/hosts
+        - /etc/chrony.conf
+        - /etc/sysconfig/iptables
+        - /etc/servicepattern/cfgserver.cfg
+        - /etc/my.cnf.d/server.cnf
+        - /etc/mongod.conf
+        - /etc/redis/redis.conf
+        - /etc/redis/sentinel.conf
+        - /usr/lib/servicepattern/conf/users-auth.cfg
+        - /etc/nginx/conf.d/servicepattern.conf
+        - /var/lib/bp-deploy/markers/F80.done
+        - /etc/issue.d/50-bp-deploy.issue
+      register: bp_finalize_mol_files
+
+    - name: Check
+      ansible.builtin.assert:
+        that: bp_finalize_mol_files.results | selectattr('stat.exists') | list | length == 12

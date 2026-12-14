@@ -1,0 +1,35 @@
+---
+dependency:
+  name: galaxy
+  enabled: false
+driver:
+  name: docker
+platforms:
+  - name: bp-node1
+    hostname: bp-node1
+    groups:
+      - bp_self
+    image: oraclelinux:9
+    pull: false
+    pre_build_image: true
+    privileged: true
+    cgroupns_mode: host
+    command: /sbin/init
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    tmpfs:
+      - /data
+provisioner:
+  name: ansible
+  env:
+    ANSIBLE_ROLES_PATH: ${MOLECULE_PROJECT_DIRECTORY}/..
+  config_options:
+    defaults:
+      interpreter_python: auto_silent
+      deprecation_warnings: false
+  inventory:
+    links:
+      group_vars: ../../../bp_identity/molecule/shared/site_inputs
+      host_vars: ../../../bp_identity/molecule/shared/node_inputs
+verifier:
+  name: ansible

@@ -1,0 +1,13 @@
+---
+- name: Converge
+  hosts: all
+  gather_facts: false
+  vars:
+    bp_options:
+      mongo_auth: false
+      monit: false
+      snmp_source: 10.9.9.9
+      influxdb: false
+      sip_alt_port: true
+  roles:
+    - role: bp_firewall

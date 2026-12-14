@@ -1,0 +1,20 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Look at the key files
+      ansible.builtin.stat:
+        path: /usr/lib/servicepattern/conf/auth-private.pem
+      register: bp_users_auth_mol_private
+
+    - name: Check that no key was written and the configuration exists
+      ansible.builtin.stat:
+        path: /usr/lib/servicepattern/conf/users-auth.cfg
+      register: bp_users_auth_mol_cfg
+
+    - name: Check
+      ansible.builtin.assert:
+        that:
+          - not bp_users_auth_mol_private.stat.exists
+          - bp_users_auth_mol_cfg.stat.exists

@@ -1,0 +1,14 @@
+---
+# Reads the kernel mount table. ansible_facts.mounts leaves out pseudo filesystems and is stale after a mount.
+- name: List the mounts
+  ansible.builtin.command: findmnt -rn -o TARGET,SOURCE
+  register: bp_storage_findmnt
+  changed_when: false
+  tags: [F35]
+
+- name: Split the mount table
+  ansible.builtin.set_fact:
+    bp_storage_mount_targets: "{{ bp_storage_findmnt.stdout_lines | map('regex_replace', ' .*$', '') | list }}"
+    bp_storage_mount_sources: >-
+      {{ bp_storage_findmnt.stdout_lines | map('regex_replace', '^\S+ ', '') | map('regex_replace', '\[.*$', '') | list }}
+  tags: [F35]

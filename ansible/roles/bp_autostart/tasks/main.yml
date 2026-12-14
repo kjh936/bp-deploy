@@ -1,4 +1,49 @@
 ---
-# F75 bp_autostart: tasks are implemented in stage 2 (ansible-firstboot).
-# Variables: docs/contracts/inventory.md
-[]
+# F75 bp-autostart: BP services follow the roles of this host (the image disables them all, B70).
+- name: Work out which BP services this host runs
+  ansible.builtin.set_fact:
+    bp_autostart_wanted: >-
+      {{ bp_autostart_owner_roles
+         | selectattr('key', 'in', bp_roles)
+         | map(attribute='value.bp_autostart') | flatten | unique | list }}
+  tags: [F75]
+
+- name: Enable the BP services of this host
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+  loop: "{{ bp_autostart_wanted }}"
+  tags: [F75]
+
+- name: Disable the other controlled BP services
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: false
+  loop: "{{ bp_autostart_controlled | difference(bp_autostart_wanted) }}"
+  register: bp_autostart_disabled
+  failed_when:
+    - bp_autostart_disabled.failed | default(false)
+    - "'Could not find' not in (bp_autostart_disabled.msg | default(''))"
+  tags: [F75]
+
+- name: Read the autostart state of every controlled service
+  ansible.builtin.systemd:
+    name: "{{ item }}{{ bp_autostart_unit_suffix }}"
+  loop: "{{ bp_autostart_controlled }}"
+  register: bp_autostart_state
+  failed_when: false
+  tags: [F75]
+
+- name: Check the autostart state
+  ansible.builtin.assert:
+    that: >-
+      ((item.status.UnitFileState | default('')) == 'enabled') == (item.item in bp_autostart_wanted)
+    quiet: true
+    fail_msg: |-
+      무엇이: {{ item.item }} 서비스의 자동 시작이 이 호스트의 역할과 맞지 않습니다 (현재: {{ item.status.UnitFileState | default('없음') }}).
+      왜: systemctl enable/disable이 적용되지 않았습니다.
+      다음 할 일: 'systemctl is-enabled {{ item.item }}'를 확인한 뒤 'bp-firstboot --rerun F75'를 실행하세요.
+  loop: "{{ bp_autostart_state.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  tags: [F75]

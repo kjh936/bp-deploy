@@ -1,4 +1,98 @@
 ---
-# F90 bp_finalize: tasks are implemented in stage 2 (ansible-firstboot).
-# Variables: docs/contracts/inventory.md
-[]
+# F90 finalize: state directories, banner, service switches, reboot. F90.json itself is written by the bp_state callback.
+- name: Create the state and marker directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ bp_finalize_state_dir }}"
+    - "{{ bp_finalize_marker_dir }}"
+  tags: [F90]
+
+- name: Write the console banner
+  ansible.builtin.template:
+    src: issue.j2
+    dest: "{{ bp_finalize_banner }}"
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  tags: [F90]
+
+- name: Do not run first-boot again at the next boot
+  ansible.builtin.systemd:
+    name: "{{ bp_finalize_firstboot_unit }}"
+    enabled: false
+  register: bp_finalize_disable
+  failed_when:
+    - bp_finalize_disable.failed | default(false)
+    - "'Could not find' not in (bp_finalize_disable.msg | default(''))"
+  tags: [F90]
+
+- name: Enable the local cluster-join of a single-node deployment
+  ansible.builtin.systemd:
+    name: "{{ bp_finalize_join_local_unit }}"
+    enabled: true
+  when: bp_mode == 'single'
+  tags: [F90]
+
+- name: Ask systemd about the units
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+  loop:
+    - "{{ bp_finalize_firstboot_unit }}"
+    - "{{ bp_finalize_join_local_unit }}"
+  register: bp_finalize_enabled
+  failed_when: false
+  tags: [F90]
+
+- name: Name the unit states
+  ansible.builtin.set_fact:
+    bp_finalize_first_state: "{{ bp_finalize_enabled.results[0].status.UnitFileState | default('none') }}"
+    bp_finalize_join_state: "{{ bp_finalize_enabled.results[1].status.UnitFileState | default('none') }}"
+  tags: [F90]
+
+- name: Check the unit switches and the banner
+  ansible.builtin.assert:
+    that:
+      - bp_finalize_first_state != 'enabled'
+      - (bp_finalize_join_state == 'enabled') == (bp_mode == 'single')
+    quiet: true
+    fail_msg: |-
+      무엇이: first-boot 마무리 설정이 맞지 않습니다 ({{ bp_finalize_firstboot_unit }}: {{ bp_finalize_first_state }},
+      {{ bp_finalize_join_local_unit }}: {{ bp_finalize_join_state }}).
+      왜: systemctl enable/disable이 적용되지 않았습니다.
+      다음 할 일: 'systemctl status {{ bp_finalize_firstboot_unit }}'를 확인한 뒤 'bp-firstboot --rerun F90'을 실행하세요.
+  tags: [F90]
+
+- name: Look for an earlier reboot request
+  ansible.builtin.stat:
+    path: "{{ bp_finalize_reboot_marker }}"
+  register: bp_finalize_reboot_seen
+  when: bp_finalize_reboot | bool
+  tags: [F90]
+
+- name: Schedule the reboot (after this playbook has finished)
+  ansible.builtin.command: >-
+    systemd-run --on-active={{ bp_finalize_reboot_delay }} --unit={{ bp_finalize_reboot_unit }} systemctl reboot
+  changed_when: true
+  when:
+    - bp_finalize_reboot | bool
+    - not bp_finalize_reboot_seen.stat.exists
+  tags: [F90]
+
+- name: Remember the reboot request
+  ansible.builtin.copy:
+    content: "reboot scheduled by bp-deploy F90\n"
+    dest: "{{ bp_finalize_reboot_marker }}"
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+  when:
+    - bp_finalize_reboot | bool
+    - not bp_finalize_reboot_seen.stat.exists
+  tags: [F90]

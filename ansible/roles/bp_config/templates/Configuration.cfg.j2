@@ -1,0 +1,4 @@
+# Managed by bp-deploy (F40 bp-config). Order = cluster.config_servers order.
+{% for host in bp_config_servers %}
+{{ bp_config_keys.config_server }}.{{ loop.index }}={{ host }}:{{ bp_config_server_port }}
+{% endfor %}

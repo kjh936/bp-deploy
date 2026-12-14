@@ -1,4 +1,121 @@
 ---
-# F35 bp_storage: tasks are implemented in stage 2 (ansible-firstboot).
-# Variables: docs/contracts/inventory.md
-[]
+# F35 storage: mount the data disk at /data and bind-mount the role paths from it.
+- name: Plan the volumes
+  ansible.builtin.set_fact:
+    bp_storage_auto: "{{ bp_volumes | length == 0 }}"
+    bp_storage_plan: "{{ bp_volumes if bp_volumes | length > 0 else [{'path': 'data'}] }}"
+    bp_storage_used: []
+  tags: [F35]
+
+- name: Mount the data volumes
+  ansible.builtin.include_tasks: volume.yml
+  loop: "{{ bp_storage_plan }}"
+  loop_control:
+    loop_var: bp_storage_volume
+    label: "{{ bp_storage_volume.path }}"
+  tags: [F35]
+
+- name: Read the mount table again
+  ansible.builtin.include_tasks: mounts.yml
+  tags: [F35]
+
+- name: Find out whether the data mount exists
+  ansible.builtin.set_fact:
+    bp_storage_data_ready: "{{ bp_storage_catalog.data_mount in bp_storage_mount_targets }}"
+  tags: [F35]
+
+- name: Warn when the data paths stay on the root disk
+  ansible.builtin.debug:
+    msg: >-
+      [WARN F35] {{ bp_storage_catalog.data_mount }}에 마운트된 데이터 디스크가 없어 {{ bp_data_roles | join(', ') }} 경로가 시스템 디스크에 남습니다.
+      데이터 디스크를 추가하거나 hosts[].volumes를 지정하세요.
+  when:
+    - not bp_storage_data_ready
+    - bp_data_roles | length > 0
+  tags: [F35]
+
+- name: Create the data path directories on the data disk
+  ansible.builtin.file:
+    path: "{{ bp_storage_catalog.data_mount }}/{{ item }}"
+    state: directory
+    owner: "{{ bp_storage_owners[item] }}"
+    group: "{{ bp_storage_owners[item] }}"
+    mode: "0755"
+  loop: "{{ bp_data_roles }}"
+  when: bp_storage_data_ready
+  tags: [F35]
+
+- name: Create the mount points of the role paths
+  ansible.builtin.file:
+    path: "{{ bp_storage_catalog.data_paths[item] }}"
+    state: directory
+    owner: "{{ bp_storage_owners[item] }}"
+    group: "{{ bp_storage_owners[item] }}"
+    mode: "0755"
+  loop: "{{ bp_data_roles }}"
+  tags: [F35]
+
+- name: Look at the role paths before the first bind mount
+  ansible.builtin.find:
+    paths: "{{ bp_storage_catalog.data_paths[item] }}"
+    file_type: any
+  loop: "{{ bp_data_roles }}"
+  register: bp_storage_target_files
+  when: bp_storage_data_ready
+  tags: [F35]
+
+- name: Look at the data disk directories before the first bind mount
+  ansible.builtin.find:
+    paths: "{{ bp_storage_catalog.data_mount }}/{{ item }}"
+    file_type: any
+  loop: "{{ bp_data_roles }}"
+  register: bp_storage_source_files
+  when: bp_storage_data_ready
+  tags: [F35]
+
+- name: Keep existing files of a role path by copying them to the data disk first
+  ansible.builtin.command: >-
+    cp -a {{ bp_storage_catalog.data_paths[item.0] }}/. {{ bp_storage_catalog.data_mount }}/{{ item.0 }}/
+  loop: "{{ bp_data_roles | zip(bp_storage_target_files.results | default([]), bp_storage_source_files.results | default([])) | list }}"
+  loop_control:
+    label: "{{ item.0 }}"
+  changed_when: true
+  when:
+    - bp_storage_data_ready
+    - item.1.matched | int > 0
+    - item.2.matched | int == 0
+    - bp_storage_catalog.data_paths[item.0] not in bp_storage_mount_targets
+  tags: [F35]
+
+- name: Bind-mount the role paths from the data disk
+  ansible.posix.mount:
+    path: "{{ bp_storage_catalog.data_paths[item] }}"
+    src: "{{ bp_storage_catalog.data_mount }}/{{ item }}"
+    fstype: none
+    opts: bind
+    state: mounted
+  loop: "{{ bp_data_roles }}"
+  when: bp_storage_data_ready
+  tags: [F35]
+
+- name: Check the owner of each role path
+  ansible.builtin.stat:
+    path: "{{ bp_storage_catalog.data_paths[item] }}"
+  loop: "{{ bp_data_roles }}"
+  register: bp_storage_check
+  tags: [F35]
+
+- name: Check the role paths
+  ansible.builtin.assert:
+    that:
+      - item.stat.isdir
+      - item.stat.pw_name == bp_storage_owners[item.item]
+    quiet: true
+    fail_msg: |-
+      무엇이: {{ bp_storage_catalog.data_paths[item.item] }}이(가) 디렉터리가 아니거나 소유자가 {{ bp_storage_owners[item.item] }}이(가) 아닙니다.
+      왜: 데이터 디스크 마운트 또는 권한 설정이 끝나지 않았습니다.
+      다음 할 일: 'findmnt {{ bp_storage_catalog.data_paths[item.item] }}'로 마운트를 확인한 뒤 'bp-firstboot --rerun F35'를 실행하세요.
+  loop: "{{ bp_storage_check.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  tags: [F35]

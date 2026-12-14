@@ -1,3 +1,9 @@
 ---
-# F75 bp_autostart defaults. Put [추정] values here so they can change without code edits.
-{}
+# F75 bp_autostart defaults. Source: design F75 and "자동 시작 해제 규칙", catalog bp_autostart_controlled.
+bp_autostart_catalog_file: "{{ (bp_catalog_dir | default('/opt/bp-deploy/catalog')) ~ '/roles.yaml' }}"
+bp_autostart_catalog: "{{ lookup('ansible.builtin.file', bp_autostart_catalog_file) | from_yaml }}"
+bp_autostart_controlled: "{{ bp_autostart_catalog.bp_autostart_controlled }}"
+# Which infrastructure role owns which controlled service, taken from the catalog (bp_autostart key of each role).
+bp_autostart_owner_roles: >-
+  {{ bp_autostart_catalog.roles | dict2items | selectattr('value.bp_autostart', 'defined') | list }}
+bp_autostart_unit_suffix: .service

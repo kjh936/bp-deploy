@@ -1,0 +1,51 @@
+---
+- name: Verify the safety gate of F80
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Count the runs so far
+      ansible.builtin.command: wc -l /var/lib/fake-dbcreate.log
+      register: bp_dbcreate_mol_runs
+      changed_when: false
+
+    - name: Forget that this tool created the data (as if somebody else had)
+      ansible.builtin.file:
+        path: /var/lib/bp-deploy/markers/F80.done
+        state: absent
+
+    - name: Run F80 again without --force
+      block:
+        - name: Include the role
+          ansible.builtin.include_role:
+            name: bp_dbcreate
+        - name: This must not be reached
+          ansible.builtin.fail:
+            msg: dbCreate.sh ran although the data exists
+      rescue:
+        - name: Check that the run stopped with exit code 8
+          ansible.builtin.assert:
+            that: "'[E8]' in ansible_failed_result.msg"
+            quiet: true
+
+    - name: Count the runs after the refused run
+      ansible.builtin.command: wc -l /var/lib/fake-dbcreate.log
+      register: bp_dbcreate_mol_runs2
+      changed_when: false
+
+    - name: Run F80 with --force F80
+      ansible.builtin.include_role:
+        name: bp_dbcreate
+      vars:
+        bp_force: [F80]  # noqa: var-naming[no-role-prefix]
+
+    - name: Count the runs after the forced run
+      ansible.builtin.command: wc -l /var/lib/fake-dbcreate.log
+      register: bp_dbcreate_mol_runs3
+      changed_when: false
+
+    - name: Check
+      ansible.builtin.assert:
+        that:
+          - bp_dbcreate_mol_runs.stdout.split()[0] == '1'
+          - bp_dbcreate_mol_runs2.stdout.split()[0] == '1'
+          - bp_dbcreate_mol_runs3.stdout.split()[0] == '2'

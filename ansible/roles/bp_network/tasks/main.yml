@@ -1,4 +1,110 @@
 ---
-# F15 bp_network: tasks are implemented in stage 2 (ansible-firstboot).
-# Variables: docs/contracts/inventory.md
-[]
+# F15 network: static IP profile through nmcli, DNS, gateway ping.
+- name: List network devices
+  ansible.builtin.command: "{{ bp_network_nmcli }} -t -f DEVICE,TYPE device status"
+  register: bp_network_devices
+  changed_when: false
+  tags: [F15]
+
+- name: Choose the interface
+  ansible.builtin.set_fact:
+    bp_network_iface: >-
+      {{ bp_interface if bp_interface != 'auto'
+         else (bp_network_devices.stdout_lines | select('match', '^[^:]+:ethernet$')
+               | map('regex_replace', ':ethernet$', '') | first | default('')) }}
+  tags: [F15]
+
+- name: Stop when no ethernet device exists
+  ansible.builtin.fail:
+    msg: |-
+      무엇이: 고정 IP를 설정할 이더넷 장치를 찾지 못했습니다.
+      왜: 'nmcli device status'에 ethernet 장치가 없거나 site.interface({{ bp_interface }})가 잘못되었습니다.
+      다음 할 일: 'nmcli device status'로 장치 이름을 확인하고 site.interface를 고친 뒤 'bp-firstboot --rerun F15'를 실행하세요.
+  when: bp_network_iface | length == 0
+  tags: [F15]
+
+- name: Describe the wanted profile
+  ansible.builtin.set_fact:
+    bp_network_profile: "{{ bp_network_profile_prefix }}{{ bp_network_iface }}"
+    bp_network_wanted:
+      ipv4.method: manual
+      ipv4.addresses: "{{ bp_ip }}/{{ bp_prefix }}"
+      ipv4.gateway: "{{ bp_gateway }}"
+      ipv4.dns: "{{ bp_dns_servers | join(',') }}"
+      ipv4.dns-search: "{{ bp_search_domain | default('', true) }}"
+  tags: [F15]
+
+- name: Read the current profile
+  ansible.builtin.command: >-
+    {{ bp_network_nmcli }} -t -f ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.dns-search
+    connection show {{ bp_network_profile }}
+  register: bp_network_current
+  changed_when: false
+  failed_when: false
+  tags: [F15]
+
+- name: Compare the current profile
+  ansible.builtin.set_fact:
+    bp_network_current_map: >-
+      {{ dict(bp_network_current.stdout | regex_findall('(?m)^([^:]+):(.*)$')) if bp_network_current.rc == 0 else {} }}
+  tags: [F15]
+
+- name: Create the static profile
+  ansible.builtin.command:
+    argv: >-
+      {{ [bp_network_nmcli, 'connection', 'add', 'type', 'ethernet', 'ifname', bp_network_iface, 'con-name', bp_network_profile,
+          'connection.autoconnect', 'yes']
+         + (bp_network_wanted.keys() | list | zip(bp_network_wanted.values() | list) | flatten) }}
+  changed_when: true
+  when: bp_network_current.rc != 0
+  register: bp_network_created
+  tags: [F15]
+
+- name: Fix a profile that differs
+  ansible.builtin.command:
+    argv: >-
+      {{ [bp_network_nmcli, 'connection', 'modify', bp_network_profile]
+         + (bp_network_wanted.keys() | list | zip(bp_network_wanted.values() | list) | flatten) }}
+  changed_when: true
+  when:
+    - bp_network_current.rc == 0
+    - bp_network_current_map != bp_network_wanted
+  register: bp_network_modified
+  tags: [F15]
+
+- name: Activate the profile
+  ansible.builtin.command: "{{ bp_network_nmcli }} connection up {{ bp_network_profile }}"
+  changed_when: true
+  when: bp_network_created is changed or bp_network_modified is changed
+  tags: [F15]
+
+- name: Read the profile again
+  ansible.builtin.command: >-
+    {{ bp_network_nmcli }} -t -f ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.dns-search
+    connection show {{ bp_network_profile }}
+  register: bp_network_after
+  changed_when: false
+  tags: [F15]
+
+- name: Check that the profile matches the inputs
+  ansible.builtin.assert:
+    that: dict(bp_network_after.stdout | regex_findall('(?m)^([^:]+):(.*)$')) == bp_network_wanted
+    quiet: true
+    fail_msg: |-
+      무엇이: 네트워크 프로파일 {{ bp_network_profile }}이(가) 입력값과 다릅니다.
+      왜: nmcli가 값을 저장하지 못했거나 다른 프로파일이 같은 장치를 쓰고 있습니다.
+      다음 할 일: 'nmcli connection show {{ bp_network_profile }}'를 확인한 뒤 'bp-firstboot --rerun F15'를 실행하세요.
+  tags: [F15]
+
+- name: Ping the gateway
+  ansible.builtin.command: ping -c {{ bp_network_ping_count }} -W {{ bp_network_ping_timeout }} {{ bp_gateway }}
+  register: bp_network_ping
+  changed_when: false
+  failed_when: false
+  tags: [F15]
+
+- name: Warn when the gateway does not answer
+  ansible.builtin.debug:
+    msg: "[WARN F15] 게이트웨이 {{ bp_gateway }}에서 응답이 없습니다. 케이블, VLAN, 게이트웨이 주소를 확인하세요. (배포는 계속합니다)"
+  when: bp_network_ping.rc != 0
+  tags: [F15]

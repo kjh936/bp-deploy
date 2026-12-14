@@ -1,0 +1,69 @@
+---
+# One entry of hosts[].volumes. Mounts it unless its mount point is already a mount.
+- name: Read the mount table
+  ansible.builtin.include_tasks: mounts.yml
+  tags: [F35]
+
+- name: Set the mount point
+  ansible.builtin.set_fact:
+    bp_storage_mountpoint: >-
+      {{ bp_storage_catalog.data_mount if bp_storage_volume.path == 'data' else bp_storage_catalog.data_paths[bp_storage_volume.path] }}
+  tags: [F35]
+
+- name: Mount the volume
+  when: bp_storage_mountpoint not in bp_storage_mount_targets
+  tags: [F35]
+  block:
+    - name: Find unused whole disks
+      ansible.builtin.set_fact:
+        bp_storage_spare: >-
+          {{ ansible_facts.devices | dict2items
+             | selectattr('key', 'match', bp_storage_disk_pattern)
+             | selectattr('value.partitions', 'equalto', {})
+             | selectattr('value.holders', 'equalto', [])
+             | selectattr('value.removable', 'equalto', '0')
+             | map(attribute='key') | map('regex_replace', '^', '/dev/') | list
+             | difference(bp_storage_mount_sources)
+             | difference(bp_storage_used) | sort }}
+
+    - name: Choose the device
+      ansible.builtin.set_fact:
+        bp_storage_device: "{{ bp_storage_volume.device | default(bp_storage_spare | first | default('')) }}"
+
+    - name: Warn that there is no spare disk for the automatic data volume
+      ansible.builtin.debug:
+        msg: "[WARN F35] 자동으로 쓸 빈 두 번째 디스크가 없어 {{ bp_storage_mountpoint }} 마운트를 건너뜁니다."
+      when: bp_storage_device == '' and bp_storage_auto
+
+    - name: Stop when a listed volume has no device
+      ansible.builtin.fail:
+        msg: |-
+          무엇이: hosts[].volumes의 {{ bp_storage_volume.path }} 볼륨에 쓸 디스크를 찾지 못했습니다.
+          왜: device가 없고 비어 있는 디스크도 없습니다.
+          다음 할 일: VM에 디스크를 추가하거나 volumes[].device를 지정한 뒤 'bp-firstboot --rerun F35'를 실행하세요.
+      when: bp_storage_device == '' and not bp_storage_auto
+
+    - name: Format the device when it has no filesystem
+      community.general.filesystem:
+        dev: "{{ bp_storage_device }}"
+        fstype: "{{ bp_storage_fstype }}"
+      when: bp_storage_device != ''
+
+    - name: Read the filesystem UUID
+      ansible.builtin.command: blkid -s UUID -o value {{ bp_storage_device }}
+      register: bp_storage_uuid
+      changed_when: false
+      when: bp_storage_device != ''
+
+    - name: Mount the device by UUID
+      ansible.posix.mount:
+        path: "{{ bp_storage_mountpoint }}"
+        src: "UUID={{ bp_storage_uuid.stdout }}"
+        fstype: "{{ bp_storage_fstype }}"
+        state: mounted
+      when: bp_storage_device != ''
+
+    - name: Remember the used device
+      ansible.builtin.set_fact:
+        bp_storage_used: "{{ bp_storage_used + [bp_storage_device] }}"
+      when: bp_storage_device != ''

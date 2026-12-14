@@ -1,3 +1,9 @@
 ---
-# F25 bp_tuning defaults. Put [추정] values here so they can change without code edits.
-{}
+# F25 bp_tuning defaults. Source: design F25 and B30 (bp_image_tuning writes the files this role re-applies).
+bp_tuning_sysctl_file: /etc/sysctl.d/90-bp.conf
+bp_tuning_core_dir: /usr/tmp
+bp_tuning_limits_file: /etc/security/limits.d/service_pattern_limits.conf
+# Lines that an rtp host must have in the limits file (design: `spuser hard nofile 8192`).
+bp_tuning_rtp_limits:
+  - "spuser soft nofile 8192"
+  - "spuser hard nofile 8192"

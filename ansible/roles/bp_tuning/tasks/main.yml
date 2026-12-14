@@ -1,4 +1,73 @@
 ---
-# F25 bp_tuning: tasks are implemented in stage 2 (ansible-firstboot).
-# Variables: docs/contracts/inventory.md
-[]
+# F25 os-tuning: re-apply sysctl, rtp limits, /usr/tmp.
+- name: Create the core dump directory
+  ansible.builtin.file:
+    path: "{{ bp_tuning_core_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "1777"
+  tags: [F25]
+
+- name: Read the kernel parameter file written by the image build
+  ansible.builtin.slurp:
+    src: "{{ bp_tuning_sysctl_file }}"
+  register: bp_tuning_sysctl_raw
+  tags: [F25]
+
+- name: Parse the wanted kernel parameters
+  ansible.builtin.set_fact:
+    bp_tuning_wanted: >-
+      {{ bp_tuning_sysctl_raw.content | b64decode | regex_findall('(?m)^\s*([A-Za-z0-9_.-]+)\s*=\s*(.+?)\s*$') }}
+  tags: [F25]
+
+- name: Read the current kernel parameters
+  ansible.builtin.command: sysctl -n {{ item.0 }}
+  loop: "{{ bp_tuning_wanted }}"
+  register: bp_tuning_current
+  changed_when: false
+  failed_when: false
+  tags: [F25]
+
+- name: Apply parameters that differ
+  ansible.builtin.command:
+    argv: ["sysctl", "-w", "{{ item.item.0 }}={{ item.item.1 }}"]
+  loop: "{{ bp_tuning_current.results }}"
+  loop_control:
+    label: "{{ item.item.0 }}"
+  changed_when: true
+  when: (item.stdout | default('')).split() | join(' ') != item.item.1.split() | join(' ')
+  tags: [F25]
+
+- name: Read the kernel parameters again
+  ansible.builtin.command: sysctl -n {{ item.0 }}
+  loop: "{{ bp_tuning_wanted }}"
+  register: bp_tuning_after
+  changed_when: false
+  failed_when: false
+  tags: [F25]
+
+- name: Keep the nofile limits of an rtp host
+  ansible.builtin.lineinfile:
+    path: "{{ bp_tuning_limits_file }}"
+    line: "{{ item }}"
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ bp_tuning_rtp_limits }}"
+  when: "'rtp' in bp_roles"
+  tags: [F25]
+
+- name: Check the kernel parameters
+  ansible.builtin.assert:
+    that: item.rc == 0 and item.stdout.split() | join(' ') == item.item.1.split() | join(' ')
+    quiet: true
+    fail_msg: |-
+      무엇이: 커널 파라미터 {{ item.item.0 }}이(가) {{ item.item.1 }}(이)가 아닙니다 (현재 값: {{ item.stdout | default('읽기 실패') }}).
+      왜: sysctl 적용이 거부되었습니다. 컨테이너이거나 읽기 전용 /proc/sys일 수 있습니다.
+      다음 할 일: 'sysctl -w {{ item.item.0 }}={{ item.item.1 }}'을 직접 실행해 오류를 확인한 뒤 'bp-firstboot --rerun F25'를 실행하세요.
+  loop: "{{ bp_tuning_after.results }}"
+  loop_control:
+    label: "{{ item.item.0 }}"
+  tags: [F25]

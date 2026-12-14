@@ -1,0 +1,7 @@
+# Managed by bp-deploy (F20 time). Edit the answer file (site.ntp_servers), not this file.
+{% for server in bp_ntp_servers %}
+server {{ server }} iburst
+{% endfor %}
+{% for option in bp_time_chrony_options %}
+{{ option }}
+{% endfor %}

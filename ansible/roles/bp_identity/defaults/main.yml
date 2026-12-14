@@ -1,3 +1,17 @@
 ---
-# F10 bp_identity defaults. Put [추정] values here so they can change without code edits.
-{}
+# F10 bp_identity defaults. Source: design F10, "cluster-join 단계" (deploy_ssh), docs/contracts/inventory.md.
+bp_identity_hosts_file: /etc/hosts
+bp_identity_hostname_file: /etc/hostname
+bp_identity_machine_id_file: /etc/machine-id
+# ssh-keygen -A creates every missing host key; this one is the marker for "already generated".
+bp_identity_ssh_host_key_marker: /etc/ssh/ssh_host_ed25519_key
+# Container test benches bind-mount /etc/hosts, so an atomic rename fails there. Keep false on real VMs.
+bp_identity_unsafe_writes: false
+# deploy_ssh public key restriction: from="<cluster_cidr>" [추정: 운영 보안 정책에 맞게 조정] (OI-13)
+bp_identity_authorized_user: root
+bp_identity_authorized_key_options: 'from="{{ bp_cluster_cidr }}"'
+bp_identity_private_key_path: "{{ ansible_ssh_private_key_file | default('/etc/bp-deploy/ssh/deploy_ed25519') }}"
+bp_identity_private_key_dir_mode: "0700"
+bp_identity_names: "{{ bp_hosts | map(attribute='name') | list }}"
+bp_identity_hosts_entries: >-
+  {{ bp_hosts + ([] if bp_node_name in bp_identity_names else [{'name': bp_node_name, 'ip': bp_ip}]) }}
