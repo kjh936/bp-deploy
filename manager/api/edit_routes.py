@@ -15,8 +15,6 @@ from .project_routes import project_view
 
 router = APIRouter(prefix="/api")
 
-MIN_PASSPHRASE = 12  # V-24
-
 
 class TopologyIn(BaseModel):
     topology: str
@@ -97,32 +95,22 @@ class PassphraseIn(BaseModel):
 def put_passphrase(body: PassphraseIn, request: Request) -> dict:
     state = st(request)
     state.require_project()
-    findings = []
-    if len(body.passphrase) < MIN_PASSPHRASE:
-        findings.append(
-            validation.finding(
-                "V-24",
-                "ERROR",
-                "passphrase",
-                f"암호문구는 {MIN_PASSPHRASE}자 이상이어야 합니다.",
-                "더 길게 입력하세요.",
-            )
-        )
-    elif body.passphrase != body.confirm:
-        findings.append(
-            validation.finding(
-                "V-24", "ERROR", "passphrase", "암호문구와 확인 값이 일치하지 않습니다.", "같은 값을 두 번 입력하세요."
-            )
-        )
-    if findings:
-        raise ManagerError(422, "V-24", findings[0]["message"], findings[0]["hint"], {"findings": findings})
+    from bpdeploy import validate as bv
+
+    findings = bv.validate_passphrase(body.passphrase, body.confirm)  # V-24 lives in bpdeploy
+    if bv.has_errors(findings):
+        out = [f.to_dict() for f in findings]
+        raise ManagerError(422, "V-24", out[0]["message"], out[0]["hint"], {"findings": out})
     state.passphrase = body.passphrase
-    return {"passphrase_set": True, "site_fingerprint": None}  # fingerprint: wired when bpdeploy.derive is ready
+    fingerprint = None
+    if state.require_project().site_name:
+        fingerprint = validation.compute_fingerprint(state, validation.build_answer(state.require_project()))
+    return {"passphrase_set": True, "site_fingerprint": fingerprint}
 
 
 @router.delete("/session/passphrase", status_code=204)
 def delete_passphrase(request: Request) -> Response:
-    st(request).passphrase = None
+    st(request).clear_passphrase()
     return Response(status_code=204)
 
 

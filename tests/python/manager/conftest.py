@@ -63,5 +63,7 @@ def fake_validator(monkeypatch):
         calls.append(answer)
         return {"schema_version": 1, "ok": True, "errors": 0, "warnings": 0, "site_fingerprint": None, "findings": []}
 
-    monkeypatch.setattr(validation, "run_validator", lambda answer, secrets_input=None: fake(answer))
+    monkeypatch.setattr(
+        validation, "run_validator", lambda answer, secrets_input=None, site_fingerprint=None: fake(answer)
+    )
     return calls

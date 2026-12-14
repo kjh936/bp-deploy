@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from bpdeploy.model import expand_components
+
 from . import catalogs
 from .errors import ManagerError
 from .project import Project, Server
@@ -39,15 +41,20 @@ def _topology_def(project: Project) -> dict[str, Any]:
     return catalogs.topologies().get("topologies", {}).get(project.topology or "", {}) or {}
 
 
+def _bp_catalog() -> Any:
+    from bpdeploy.model import load_catalog
+
+    return load_catalog()
+
+
 def build_answer(project: Project) -> dict[str, Any]:
     """Project -> answer.yaml dict (docs/design.md answer file schema). No secrets."""
     topo = _topology_def(project)
     slots = topo.get("slots") or {}
-    preset_defs = catalogs.presets().get("presets") or {}
     single = topo.get("mode") == "single" or project.topology == "single"
     c = project.common
     site: dict[str, Any] = {
-        "name": project.name,
+        "name": project.site_name,
         "mode": "single" if single else "ha",
         "bp_version": _bp_version(project),
         "timezone": c.timezone,
@@ -64,9 +71,8 @@ def build_answer(project: Project) -> dict[str, Any]:
     hosts = []
     for s in project.servers:
         sd = slots.get(s.slot) or {}
-        comps: list[str] = list(sd.get("bp_components") or [])
-        for p in sd.get("bp_presets") or []:
-            comps.extend((preset_defs.get(p) or {}).get("components") or [])
+        spec = list(sd.get("bp_components") or []) + [f"preset:{p}" for p in sd.get("bp_presets") or []]
+        comps, _unknown = expand_components(spec, _bp_catalog())  # same semantics as bpdeploy
         hosts.append({
             "name": s.hostname, "ip": s.ip, "prefix": c.prefix, "gateway": c.gateway,
             "roles": list(sd.get("roles") or []), "bp_components": comps,
@@ -94,7 +100,9 @@ class ValidatorUnavailable(ManagerError):
         )
 
 
-def run_validator(answer: dict[str, Any], secrets_input: dict[str, Any] | None = None) -> dict[str, Any]:
+def run_validator(
+    answer: dict[str, Any], secrets_input: dict[str, Any] | None = None, site_fingerprint: str | None = None
+) -> dict[str, Any]:
     """Call bpdeploy.validate. Returns the exit-codes.md section 5 dict."""
     try:
         from bpdeploy import validate as v
@@ -105,8 +113,18 @@ def run_validator(answer: dict[str, Any], secrets_input: dict[str, Any] | None =
     if validate_answer is None or to_json is None:
         raise ValidatorUnavailable()
     findings = validate_answer(answer, secrets_input=secrets_input, catalog=None)
-    out = to_json(findings)
+    out = to_json(findings, site_fingerprint=site_fingerprint)
     return json.loads(out) if isinstance(out, str) else dict(out)
+
+
+def compute_fingerprint(state: Any, answer: dict[str, Any]) -> str | None:
+    """site_fingerprint(answer, master_key) when passphrase and site name are set, else None."""
+    master = state.master_key()
+    if master is None:
+        return None
+    from bpdeploy import derive
+
+    return derive.site_fingerprint(answer, master)
 
 
 def merge(result: dict[str, Any], extra: list[Finding]) -> dict[str, Any]:

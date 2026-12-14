@@ -32,12 +32,14 @@ def test_test_then_trust(client, project, farm):
     r = client.post(f"/api/hypervisors/{hv['id']}/test")
     body = r.json()
     assert r.status_code == 200 and body["ok"] and body["trusted"] is False
-    assert body["fingerprint_kind"] == "ssh" and body["info"]["cpu_avx"] is True
-    assert farm.passwords["kvm-01"] == PASSWORD
+    assert body["fingerprint_kind"] == "ssh" and body["info"] is None  # D-33: no login before trust
+    assert farm.by_id["kvm-01"].credential_uses == 0 and farm.by_id["kvm-01"].probes == 1
     assert client.get("/api/hypervisors/kvm-01/inventory").status_code == 409  # not trusted yet
     t = client.post("/api/hypervisors/kvm-01/trust", json={"fingerprint": body["fingerprint"]})
     assert t.status_code == 200 and t.json()["trusted"] is True
-    assert client.post("/api/hypervisors/kvm-01/test").json()["trusted"] is True
+    again = client.post("/api/hypervisors/kvm-01/test").json()
+    assert again["trusted"] is True and again["info"]["cpu_avx"] is True
+    assert farm.by_id["kvm-01"].credential_uses == 1 and farm.passwords["kvm-01"] == PASSWORD
     inv = client.get("/api/hypervisors/kvm-01/inventory").json()
     assert inv["datastores"][0]["name"] == "datastore1"
 

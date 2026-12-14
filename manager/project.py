@@ -61,10 +61,17 @@ class Server(BaseModel):
     full_copy: bool = False
 
 
+def default_virtual_router_id() -> int:
+    """catalog/roles.yaml roles.vrrp.default_virtual_router_id (D-29)."""
+    from . import catalogs
+
+    return int((((catalogs.load("roles").get("roles") or {}).get("vrrp") or {}).get("default_virtual_router_id")) or 51)
+
+
 class Vip(BaseModel):
     model_config = ConfigDict(extra="ignore")
     address: str
-    virtual_router_id: int = 51
+    virtual_router_id: int = Field(default_factory=lambda: default_virtual_router_id())
 
 
 class Common(BaseModel):
@@ -95,6 +102,7 @@ class Project(BaseModel):
     model_config = ConfigDict(extra="ignore")
     schema_version: int = SCHEMA_VERSION
     name: str
+    site_name: str = ""  # also sent as OVF bp.site_name and used as answer site.name (D-30)
     hypervisors: list[HypervisorEntry] = Field(default_factory=list)
     image: ImageRef | None = None
     topology: str | None = None
@@ -103,6 +111,21 @@ class Project(BaseModel):
     common: Common = Field(default_factory=Common)
     options: Options = Field(default_factory=Options)
     passphrase_set: bool = False
+
+
+SITE_NAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")  # lowercase RFC 1123 label
+
+
+def check_site_name(name: str) -> str:
+    name = name.strip()
+    if not SITE_NAME_RE.match(name):
+        raise ManagerError(
+            400,
+            "bad_site_name",
+            "사이트 이름이 올바르지 않습니다.",
+            "영문 소문자, 숫자, 하이픈만 쓰고 63자 이하로, 처음과 끝은 하이픈이 아니게 입력하세요.",
+        )
+    return name
 
 
 def check_name(name: str) -> str:
@@ -178,4 +201,6 @@ def load(path: Path) -> Project:
             400, "bad_project_file", "프로젝트 파일 형식이 올바르지 않습니다.", "파일이 손상되었는지 확인하세요."
         ) from None
     project.passphrase_set = False
+    if not project.site_name and SITE_NAME_RE.match(project.name.lower()):
+        project.site_name = project.name.lower()  # older files
     return project

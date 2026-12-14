@@ -64,7 +64,7 @@ def create_project(body: NewProject, request: Request) -> dict:
             "같은 이름의 프로젝트 파일이 이미 있습니다.",
             "다른 이름을 쓰거나 기존 프로젝트를 여세요.",
         )
-    project = proj.Project(name=name)
+    project = proj.Project(name=name, site_name=name.lower() if proj.SITE_NAME_RE.match(name.lower()) else "")
     with state.lock:
         proj.save(project, path, state.secret_values())
         state.open(project, path)
@@ -89,6 +89,7 @@ def get_project(request: Request) -> dict:
 
 class ProjectPatch(BaseModel):
     name: str | None = None
+    site_name: str | None = None
     image: proj.ImageRef | None = None
 
 
@@ -99,6 +100,8 @@ def put_project(body: ProjectPatch, request: Request) -> dict:
         project = state.require_project()
         if body.name is not None:
             project.name = proj.check_name(body.name)
+        if body.site_name is not None:
+            project.site_name = proj.check_site_name(body.site_name)
         if body.image is not None:
             project.image = body.image
         state.save_project()

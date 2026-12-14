@@ -10,6 +10,11 @@ from manager.project import Common, Project, Server
 from .conftest import PASSPHRASE
 
 
+def trust(client, hv="kvm-01"):
+    fp = client.post(f"/api/hypervisors/{hv}/test").json()["fingerprint"]
+    client.post(f"/api/hypervisors/{hv}/trust", json={"fingerprint": fp})
+
+
 def ha_client(client):
     client.post("/api/hypervisors", json={"kind": "kvm", "address": "10.0.0.5", "username": "u", "password": "pw"})
     client.put("/api/project/topology", json={"topology": "ha6-lab"})
@@ -76,7 +81,9 @@ def test_validator_error_blocks_deploy(client, project, monkeypatch):
     ha_client(client)
     err = {"id": "V-07", "level": "ERROR", "path": "cluster.config_db.slave", "message": "m", "hint": "h"}
     monkeypatch.setattr(
-        validation, "run_validator", lambda a, secrets_input=None: {"schema_version": 1, "findings": [err]}
+        validation,
+        "run_validator",
+        lambda a, secrets_input=None, site_fingerprint=None: {"schema_version": 1, "findings": [err]},
     )
     body = client.post("/api/validate").json()
     assert body["ok"] is False and body["errors"] == 1 and body["can_deploy"] is False
@@ -87,6 +94,7 @@ def test_validator_error_blocks_deploy(client, project, monkeypatch):
 def test_env_avx_warning(client, project, farm, fake_validator):
     farm.overrides["kvm-01"] = {"cpu_avx": False}
     ha_client(client)
+    trust(client)
     body = client.post("/api/validate").json()
     assert any(f["id"] == "ENV-AVX" and f["level"] == "WARN" for f in body["findings"])
     assert body["resources"][0]["cpu_avx"] is False
@@ -95,6 +103,7 @@ def test_env_avx_warning(client, project, farm, fake_validator):
 def test_insufficient_resources(client, project, farm, fake_validator):
     farm.overrides["kvm-01"] = {"free_memory_gb": 1.0}
     ha_client(client)
+    trust(client)
     assert client.post("/api/validate").json()["resources"][0]["enough"] is False
 
 
@@ -126,7 +135,9 @@ def test_adapter_calls_bpdeploy(monkeypatch):
         return ["F"]
 
     stub.validate_answer = validate_answer
-    stub.findings_to_json = lambda f: '{"schema_version": 1, "ok": true, "errors": 0, "warnings": 0, "findings": []}'
+    stub.findings_to_json = lambda f, site_fingerprint=None: (
+        '{"schema_version": 1, "ok": true, "errors": 0, "warnings": 0, "findings": []}'
+    )
     import bpdeploy
 
     monkeypatch.setitem(sys.modules, "bpdeploy.validate", stub)
@@ -154,3 +165,64 @@ def test_real_bpdeploy_validate_if_ready():
     assert {"schema_version", "ok", "errors", "warnings", "findings"} <= set(out)
     merged = validation.merge(out, [validation.finding("V-31", "WARN", "x", "m")])
     assert merged["warnings"] >= 1
+
+
+def test_untrusted_review_does_not_log_in(client, project, farm, fake_validator):
+    ha_client(client)
+    body = client.post("/api/validate").json()
+    assert body["can_deploy"] is False and body["resources"][0]["enough"] is False
+    assert farm.by_id["kvm-01"].credential_uses == 0
+
+
+def test_presets_match_bpdeploy():
+    from bpdeploy.model import expand_components, load_catalog
+
+    cat = load_catalog()
+    for preset in ("app", "all"):
+        names, unknown = expand_components([f"preset:{preset}"], cat)
+        assert not unknown and names
+        got = {"preset:" + preset: validation.expand_components([f"preset:{preset}"], validation._bp_catalog())[0]}
+        assert got["preset:" + preset] == names
+    app, _ = expand_components(["preset:app"], cat)
+    full, _ = expand_components(["preset:all"], cat)
+    assert set(app) < set(full)  # `includes` are expanded, so all is a superset of app
+
+
+def test_build_answer_uses_bpdeploy_expansion(monkeypatch):
+    from bpdeploy.model import expand_components, load_catalog
+    from manager import catalogs
+
+    topo = {"topologies": {"t": {"mode": "single", "slots": {"aio": {"roles": [], "bp_presets": ["app"]}}}}}
+    monkeypatch.setattr(catalogs, "topologies", lambda: topo)
+    p = Project(name="s", topology="t", servers=[Server(slot="aio", hostname="bp-aio")])
+    a = validation.build_answer(p)
+    assert a["hosts"][0]["bp_components"] == expand_components(["preset:app"], load_catalog())[0]
+    assert a["hosts"][0]["bp_components"]  # includes expanded, not empty
+
+
+def test_site_name_is_answer_site_name(client, project):
+    assert project["site_name"] == "acme-seoul"
+    assert client.put("/api/project", json={"site_name": "Bad_Name"}).status_code == 400
+    assert client.put("/api/project", json={"site_name": "hq-1"}).status_code == 200
+    from manager.project import Project
+
+    assert validation.build_answer(Project(name="X Y", site_name="hq-1"))["site"]["name"] == "hq-1"
+
+
+def test_passphrase_fingerprint_matches_bpdeploy(client, project, fake_validator):
+    from bpdeploy import derive
+
+    ha_client(client)
+    r = client.put("/api/session/passphrase", json={"passphrase": PASSPHRASE, "confirm": PASSPHRASE})
+    fp = r.json()["site_fingerprint"]
+    answer = validation.build_answer(Project.model_validate(client.get("/api/project").json()))
+    assert fp == derive.site_fingerprint(answer, derive.derive_master_key(PASSPHRASE, "acme-seoul"))
+    assert len(fp) == 8
+    assert client.post("/api/validate").json()["site_fingerprint"] is None  # fake validator ignores it
+
+
+def test_review_includes_site_fingerprint_with_real_validator(client, project):
+    ha_client(client)
+    assert client.post("/api/validate").json()["site_fingerprint"] is None  # no passphrase yet
+    fp = client.put("/api/session/passphrase", json={"passphrase": PASSPHRASE, "confirm": PASSPHRASE}).json()
+    assert client.post("/api/validate").json()["site_fingerprint"] == fp["site_fingerprint"]

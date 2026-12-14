@@ -4,6 +4,7 @@ fastapi>=0.110
 uvicorn>=0.27
 python-multipart>=0.0.9
 PyYAML>=6.0
+cryptography>=41  # bpdeploy.derive (Scrypt, HKDF, Ed25519)
 # stage 2 (KVM): paramiko, pycdlib
 # stage 3 (VMware): pyvmomi
 # tests only: httpx, pytest

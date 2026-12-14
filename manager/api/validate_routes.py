@@ -37,10 +37,15 @@ def _resources(state: AppState) -> tuple[list[dict[str, Any]], list[validation.F
         try:
             hv = state.hypervisor(hv_id)
             try:
-                info = hv.test()
+                fingerprint, _kind = hv.probe_fingerprint()
+                state.seen_fingerprints[hv_id] = fingerprint
+                if entry.trusted_fingerprint != fingerprint:
+                    all_trusted = False  # no login before trust (D-33): resources unknown
+                    resources.append(row)
+                    continue
+                info = hv.info()
             finally:
                 hv.close()
-            state.seen_fingerprints[hv_id] = info.fingerprint
             row["free"] = {"memory_gb": info.free_memory_gb, "disk_gb": info.free_disk_gb}
             row["enough"] = info.free_memory_gb >= need["memory_gb"] and info.free_disk_gb >= need["disk_gb"]
             row["cpu_avx"] = info.cpu_avx
@@ -50,8 +55,6 @@ def _resources(state: AppState) -> tuple[list[dict[str, Any]], list[validation.F
                     f"{entry.address}의 CPU에 avx 플래그가 없습니다.",
                     "MongoDB 5.0 이상은 AVX가 필요합니다. 다른 호스트를 쓰세요.",
                 ))  # fmt: skip
-            if entry.trusted_fingerprint != info.fingerprint:
-                all_trusted = False
         except ManagerError:
             all_trusted = False
         resources.append(row)
@@ -63,7 +66,7 @@ def _resources(state: AppState) -> tuple[list[dict[str, Any]], list[validation.F
 def compute_review(state: AppState) -> dict[str, Any]:
     project = state.require_project()
     answer = validation.build_answer(project)
-    result = validation.run_validator(answer)
+    result = validation.run_validator(answer, site_fingerprint=validation.compute_fingerprint(state, answer))
     resources, env_findings, all_trusted = _resources(state)
     result = validation.merge(result, validation.manager_findings(project) + env_findings)
     result["resources"] = resources

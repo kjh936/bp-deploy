@@ -26,7 +26,7 @@ class HypervisorConfig:
 
 @dataclass
 class ConnectionInfo:
-    """Result of test(). fingerprint is shown to the person on first connect."""
+    """Result of info(). fingerprint is shown to the person on first connect."""
 
     fingerprint: str
     fingerprint_kind: str  # ssh | x509
@@ -67,12 +67,19 @@ class Hypervisor(ABC):
     config: HypervisorConfig
 
     @abstractmethod
-    def test(self) -> ConnectionInfo:
-        """Connect and read version, free resources and the host key / certificate fingerprint.
+    def probe_fingerprint(self) -> tuple[str, str]:
+        """Return (fingerprint, kind "ssh"|"x509") WITHOUT logging in (D-33).
 
-        Raises ManagerError(code="hypervisor_unreachable") on failure. Reading the fingerprint
-        must work before trust is given; any other call needs the fingerprint to match
-        config.trusted_fingerprint.
+        Reads only the SSH host key or TLS certificate. No credentials may be sent: the
+        other side is not yet confirmed by the person. Raises ManagerError(code="hypervisor_unreachable").
+        """
+
+    @abstractmethod
+    def info(self) -> ConnectionInfo:
+        """Log in and read version and free resources. Call only after the fingerprint is trusted.
+
+        Implementations must check that the presented fingerprint equals config.trusted_fingerprint
+        before sending credentials.
         """
 
     @abstractmethod

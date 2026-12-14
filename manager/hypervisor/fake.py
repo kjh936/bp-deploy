@@ -23,6 +23,8 @@ class FakeHypervisor(Hypervisor):
         self.powered: set[str] = set()
         self.deleted: list[tuple[str, str]] = []
         self._counter = 0
+        self.credential_uses = 0  # calls that used the account (must stay 0 before trust)
+        self.probes = 0
 
     def _need_reachable(self) -> None:
         if not self.reachable:
@@ -33,11 +35,20 @@ class FakeHypervisor(Hypervisor):
                 "주소와 방화벽을 확인하세요.",
             )
 
-    def test(self) -> ConnectionInfo:
+    def _kind(self) -> str:
+        return "ssh" if self.config.kind == "kvm" else "x509"
+
+    def probe_fingerprint(self) -> tuple[str, str]:
         self._need_reachable()
+        self.probes += 1
+        return self.fingerprint, self._kind()
+
+    def info(self) -> ConnectionInfo:
+        self._need_reachable()
+        self.credential_uses += 1
         return ConnectionInfo(
             fingerprint=self.fingerprint,
-            fingerprint_kind="ssh" if self.config.kind == "kvm" else "x509",
+            fingerprint_kind=self._kind(),
             version="fake-1.0",
             free_disk_gb=self.free_disk_gb,
             free_memory_gb=self.free_memory_gb,
@@ -47,6 +58,7 @@ class FakeHypervisor(Hypervisor):
 
     def inventory(self) -> dict[str, Any]:
         self._need_reachable()
+        self.credential_uses += 1
         return {
             "hosts": [self.config.address],
             "clusters": [],

@@ -119,20 +119,21 @@ def test(hv_id: str, request: Request) -> dict:
     entry = find(state, hv_id)
     hv = state.hypervisor(hv_id)
     try:
-        info = hv.test()
+        fingerprint, kind = hv.probe_fingerprint()  # no login before the person trusts it (D-33)
+        state.seen_fingerprints[hv_id] = fingerprint
+        trusted = entry.trusted_fingerprint == fingerprint
+        out: dict[str, Any] = {
+            "ok": True, "fingerprint": fingerprint, "fingerprint_kind": kind, "trusted": trusted, "info": None,
+        }  # fmt: skip
+        if trusted:
+            info = hv.info()
+            out["info"] = {
+                "version": info.version, "free_disk_gb": info.free_disk_gb, "free_memory_gb": info.free_memory_gb,
+                "standalone_esxi": info.standalone_esxi, "cpu_avx": info.cpu_avx,
+            }  # fmt: skip
+        return out
     finally:
         hv.close()
-    state.seen_fingerprints[hv_id] = info.fingerprint
-    return {
-        "ok": True,
-        "fingerprint": info.fingerprint,
-        "fingerprint_kind": info.fingerprint_kind,
-        "trusted": entry.trusted_fingerprint == info.fingerprint,
-        "info": {
-            "version": info.version, "free_disk_gb": info.free_disk_gb, "free_memory_gb": info.free_memory_gb,
-            "standalone_esxi": info.standalone_esxi, "cpu_avx": info.cpu_avx,
-        },
-    }  # fmt: skip
 
 
 class TrustIn(BaseModel):
