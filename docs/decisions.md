@@ -18,7 +18,7 @@
 - D-14 2026-12-14 [1단계 input] V-11은 서로 다른 Sentinel 정확히 3대, V-04는 VIP가 호스트 IP가 아니고 `cluster_cidr` 안인지도 검사 — catalog의 quorum 2 고정.
 - D-15 2026-12-14 [1단계 input] `keyfile_b64` = mongod keyfile 텍스트의 base64, keyfile 텍스트 = HKDF 96바이트의 base64 — 한 번 디코드하면 유효한 keyfile.
 - D-16 2026-12-14 [1단계 input] `bp_positions`에는 `config-db`, `reporting-db`, `mongo`, `redis`만 둠 — Sentinel·config-server는 위치 개념이 없음.
-- D-17 2026-12-14 [1단계 input] OVF 속성에 사이트명·토폴로지·슬롯이 없으므로 `ovf.py`는 `site.name = public_hostname`, 토폴로지는 범주 3 슬롯 키 집합으로 추정, 슬롯이 없으면 `single / aio` — 설계서 속성 표에 해당 키가 없어 새 키를 만들지 않음(OI-28). 마스터 키 입력(사이트명)이 모든 VM에서 같아 지문 비교에는 영향 없음.
+- D-17 2026-12-14 [1단계 input] OVF 속성에 사이트명·토폴로지·슬롯이 없으므로 `ovf.py`는 `site.name = public_hostname`, 토폴로지는 범주 3 슬롯 키 집합으로 추정, 슬롯이 없으면 `single / aio` — 설계서 속성 표에 해당 키가 없어 새 키를 만들지 않음(OI-28, D-30으로 대체). 마스터 키 입력(사이트명)이 모든 VM에서 같아 지문 비교에는 영향 없음.
 - D-18 2026-12-14 [1단계 image] 이미지 빌드 입력 `build.yaml` 스키마(`schema_version`, `bp_version`, `build`, `os_release`, `repo_mode`, `rpms`, `packages`, `optional_rpms`, `font_rpms`, `repo_overrides`)와 검사 ID `IMG-xx`를 정함 — 설계서에 파일 이름만 있음.
 - D-19 2026-12-14 [1단계 image] `ovf:transport="com.vmware.guestInfo"`는 `VirtualHardwareSection`에 둠 — OVF 스키마상 위치.
 - D-20 2026-12-14 [1단계 image] `dnf update` 뒤 재부팅은 표시 파일 + `bp-image-build` 종료 코드 7(재부팅 필요)로 처리하고 같은 명령을 다시 실행 — local 연결에서는 `ansible.builtin.reboot`를 쓸 수 없음.
@@ -31,3 +31,7 @@
 - D-27 2026-12-14 [1단계 manager] 하이퍼바이저 연결 실패는 HTTP 502 `hypervisor_unreachable`, 지문 확인 전 `inventory`는 409 — 계약에 상태 코드가 없음. 지문 확인 전 로그인 정보를 쓰지 않으려는 안전 쪽 해석.
 - D-28 2026-12-14 [1단계 manager] 사이트 암호문구 V-24 위반은 422 `{"error": {"code": "V-24", ...}, "findings": [...]}`, `POST /api/projects`·`/api/hypervisors`는 201 — 계약에 실패 응답·생성 상태 코드가 없음.
 - D-29 2026-12-14 [1단계 lead] VRRP `virtual_router_id` 기본값 51을 `catalog/roles.yaml` `roles.vrrp.default_virtual_router_id`로 둠 — OVF 마법사에 입력 칸이 없음(OI-27).
+- D-30 2026-12-14 [1단계 lead, qa MED] OVF 범주 2(사이트 공통)에 `bp.site_name`(필수, 모든 VM 같은 값)을 선언 — `site.name`은 Scrypt·HKDF salt이자 응답 파일 필수 필드인데 설계서 OVF 속성 표에 없어, VMware 마법사 경로와 배포 관리자 계산이 달라질 수 있었음. 없으면(옛 OVF) `public_hostname` 소문자로 대체. D-17을 대체.
+- D-31 2026-12-14 [1단계 lead, qa MED] 고른 배포 옵션을 VM에 넘기려고 배포 옵션마다 숨김 속성 `bp.option.<topology>.<slot>`(값 "1", `userConfigurable="false"`, `ovf:configuration`=그 옵션)을 선언하고 `ovf.py`가 이것으로 토폴로지·슬롯을 정함 [추정: vCenter가 고른 configuration의 속성만 ovfEnv에 넣는지 T-12로 확인, OI-33]. 없으면 슬롯 키 집합으로 추정. `aio-full`이 `aio`로 바뀌던 문제 해결.
+- D-32 2026-12-14 [1단계 lead, qa MED] `single` 모드 호스트는 `rtp`, `screen` 그룹에 항상 들어감 — 설계서 "개발기 1대 올인원"(모든 인프라 역할 + all). 방화벽이 RTP·화면 녹화 포트를 열게 함(T-06).
+- D-33 2026-12-14 [1단계 lead, qa MED] 하이퍼바이저 `test`는 지문 신뢰 전에는 인증 없이 지문만 읽음 — 확인하지 않은 상대에게 비밀번호를 보내지 않기 위함(설계서 보안 규칙).

@@ -51,3 +51,4 @@
 - [ ] OI-30 서드파티 저장소 baseurl·패키지 이름, 봉인 때 되돌릴 BP 설정 파일 목록 (`bp_image_thirdparty`, `bp_image_seal` defaults, [추정])
 - [ ] OI-31 `Property`의 `ovf:configuration`(공백 구분)을 vCenter가 지키는지, `ValueMap`(시간대), `MinLen`, `uint8` 범위 표시 (T-12)
 - [ ] OI-32 `systemd/bp-firstboot.service`가 아직 없음 — 2단계 firstboot에서 만들어야 B50이 통과
+- [ ] OI-33 vCenter가 고른 배포 옵션(configuration)의 속성만 ovfEnv에 넣는지, 숨김 속성 `bp.option.<topology>.<slot>`으로 슬롯을 알 수 있는지 (D-31, T-12)

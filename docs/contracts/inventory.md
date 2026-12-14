@@ -51,7 +51,7 @@
 | `elastic` | | `hosts[].roles`에 `elastic` |
 | `cluster_<name>` | 그 클러스터의 모든 호스트 | schema v2 `clusters[].name`. v1은 `cluster_default` |
 
-- `single` 모드: 호스트 1대가 위 그룹 중 `bp_self`, `config_db_master`, `mongo_members`, `redis_master`, `sentinels`, `config_servers`, `users_auth`, `web`, `cluster_default`에 들어갑니다. `*_slave`, `mongo_arbiter`, `redis_replica`는 비어 있습니다. `rtp`, `screen`, `elastic`은 응답 파일 `hosts[].roles`를 따릅니다.
+- `single` 모드: 호스트 1대가 위 그룹 중 `bp_self`, `config_db_master`, `mongo_members`, `redis_master`, `sentinels`, `config_servers`, `users_auth`, `web`, `cluster_default`에 들어갑니다. `*_slave`, `mongo_arbiter`, `redis_replica`는 비어 있습니다. 설계서 "개발기 1대 올인원"(모든 인프라 역할 + all)에 따라 `rtp`, `screen`에도 항상 들어갑니다. `elastic`만 응답 파일 `hosts[].roles`(aio-full)를 따릅니다(D-32).
 - Ansible 그룹은 순서를 보장하지 않으므로, 순서가 의미 있는 목록(`config_servers`, `mongo_members`, `web`)은 role에서 그룹 대신 아래 `group_vars`의 목록 변수를 씁니다.
 - **설계서와 다른 점**: 설계서 firstboot.yml 골격은 `hosts: localhost`입니다. inventory의 `host_vars`와 그룹 멤버십을 그대로 쓰기 위해 `hosts: bp_self`, `connection: local`로 바꿉니다(`docs/decisions.md` D-03).
 
