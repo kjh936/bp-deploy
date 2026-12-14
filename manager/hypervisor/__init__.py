@@ -7,7 +7,11 @@ from .base import Hypervisor, HypervisorConfig
 
 
 def default_factory(config: HypervisorConfig, password: str | None) -> Hypervisor:
-    """Real KVM/VMware classes are added in stage 2 and 3."""
+    """KVM is real (stage 2). ESXi and vCenter (pyVmomi) come in stage 3."""
+    if config.kind == "kvm":
+        from .kvm import KvmHypervisor
+
+        return KvmHypervisor(config, password)
     raise ManagerError(
         501,
         "not_implemented",

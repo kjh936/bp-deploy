@@ -1,0 +1,375 @@
+# ruff: noqa: E501  (Korean messages count as double width)
+"""Deploy (screen 10), cluster-join (11) and H&C confirm (12). Instructions and monitoring only:
+all server settings are made by Ansible inside the VMs.
+
+Order of a deploy job: image checksum -> upload once per (hypervisor, pool) -> per VM: ledger "creating",
+disks + seed ISO + define, power on. Afterwards the VMs are watched by status(): hypervisor state first, then
+`bp-status --json` over SSH once the VM answers.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import secrets
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+
+from . import seediso, validation
+from .errors import ManagerError
+from .hypervisor.base import CreatedResource, Hypervisor, VmSpec
+from .jobs import Job, JobContext
+from .ledger import Ledger
+from .project import Project, Server
+from .state import AppState
+from .vmssh import deploy_key_pem, error_of, failure, read_status, stage_of
+
+STAGES = ("pending", "disk", "power_on", "firstboot", "done", "failed")
+STEP_RE = re.compile(r"^J\d{2}$")
+LIVE = ("creating", "created", "delete_failed")
+
+
+def sha256_file(path: Path, ctx: JobContext | None = None) -> str:
+    h = hashlib.sha256()
+    total = max(path.stat().st_size, 1)
+    done, last = 0, -1
+    with open(path, "rb") as f:
+        while chunk := f.read(8 << 20):
+            h.update(chunk)
+            done += len(chunk)
+            if ctx is not None and (pct := done * 10 // total) != last:
+                last = pct
+                ctx.progress(pct, "이미지 체크섬 계산")
+    return h.hexdigest()
+
+
+class DeployService:
+    def __init__(self, state: AppState) -> None:
+        self.state = state
+
+    # ---- helpers ----------------------------------------------------------------------------------
+    def project(self) -> Project:
+        return self.state.require_project()
+
+    def ledger(self) -> Ledger:
+        self.project()
+        assert self.state.project_path is not None
+        return Ledger(self.state.project_path.parent, self.state.secret_values)
+
+    def _need_key(self) -> str:
+        master = self.state.master_key()
+        if master is None:
+            raise ManagerError(
+                409, "no_passphrase", "사이트 암호문구가 없어 VM에 접속할 수 없습니다.", "7단계에서 암호문구를 다시 입력하세요."
+            )
+        return deploy_key_pem(master, self.project().site_name)
+
+    # ---- start ----------------------------------------------------------------------------------------
+    def check_ready(self) -> None:
+        """Conditions the validator does not cover: where and what to deploy (KVM only in stage 2)."""
+        p = self.project()
+        for s in p.servers:
+            hv = next((h for h in p.hypervisors if h.id == s.hypervisor_id), None)
+            if hv is None:
+                raise ManagerError(422, "no_hypervisor", f"{s.slot}에 하이퍼바이저가 지정되지 않았습니다.", "5단계에서 고르세요.")
+            if hv.kind != "kvm":
+                raise ManagerError(501, "not_implemented", "VMware 배포는 아직 구현되지 않았습니다.", "다음 단계 구현 후 사용할 수 있습니다.")
+            if not (s.placement.pool or s.placement.datastore) or not s.placement.network:
+                raise ManagerError(422, "no_placement", f"{s.slot}의 저장소 풀 또는 네트워크가 비어 있습니다.", "5단계에서 채우세요.")
+        path = Path(p.image.path) if p.image and p.image.path else None
+        if path is None or not path.is_file():
+            raise ManagerError(422, "no_image", "골든 이미지 파일을 찾을 수 없습니다.", "3단계에서 이미지 경로를 확인하세요.")
+        if path.suffix.lower() != ".qcow2":
+            raise ManagerError(422, "bad_image", "KVM에는 qcow2 이미지가 필요합니다.", "3단계에서 qcow2 파일을 고르세요.")
+
+    def start(self) -> Job:
+        self.check_ready()
+        project = self.project()
+        ledger = self.ledger()
+        ledger.start(project.name)  # 409 when an earlier deploy still has live resources
+        self.state.deploy_runtime.clear()
+        self.state.status_cache.clear()
+        return self.state.jobs.submit("deploy", self._run_deploy)
+
+    # ---- the job ---------------------------------------------------------------------------------------
+    def _run_deploy(self, ctx: JobContext) -> dict[str, Any]:
+        state, project, ledger = self.state, self.project(), self.ledger()
+        answer = validation.build_answer(project)
+        image_path = Path(project.image.path)  # type: ignore[union-attr]
+        sha = sha256_file(image_path, ctx)
+        hvs: dict[str, Hypervisor] = {}
+        try:
+            refs: dict[tuple[str, str], str] = {}  # (hypervisor id, pool) -> image path on that host
+            for s in project.servers:
+                assert s.hypervisor_id
+                hv = hvs.get(s.hypervisor_id) or hvs.setdefault(s.hypervisor_id, state.hypervisor(s.hypervisor_id))
+                pool = str(s.placement.pool or s.placement.datastore)
+                if (s.hypervisor_id, pool) in refs:
+                    continue
+                refs[(s.hypervisor_id, pool)] = self._ensure_image(ctx, hv, s.hypervisor_id, pool, image_path, sha, ledger)
+            total = len(project.servers)
+            for i, s in enumerate(project.servers):
+                ctx.progress(40 + 60 * i // total, f"{s.hostname}: VM 만들기")
+                self._create_one(ctx, hvs[str(s.hypervisor_id)], s, answer, refs, ledger)
+            ctx.log(f"VM {total}대를 만들고 전원을 켰습니다. first-boot가 진행됩니다.")
+            return {"vms": total}
+        finally:
+            for hv in hvs.values():
+                hv.close()
+
+    def _ensure_image(
+        self, ctx: JobContext, hv: Hypervisor, hv_id: str, pool: str, path: Path, sha: str, ledger: Ledger
+    ) -> str:
+        if hv.has_image(pool, sha):
+            ctx.log(f"{hv_id}: 같은 이미지가 이미 {pool}에 있어 업로드를 건너뜁니다. (기록하지 않음)")
+            return hv.image_location(pool, sha)
+        rid = ledger.add("image", hv_id, path.name, hv.image_location(pool, sha), f"pool:{pool}", None)
+        ctx.log(f"{hv_id}: 이미지를 {pool}에 올립니다.")
+
+        def progress(pct: int, step: str) -> None:
+            if ctx.cancelled:
+                raise ManagerError(409, "cancelled", "취소되었습니다.", "")
+            ctx.progress(10 + pct * 30 // 100, f"{hv_id}: {step}")
+
+        res = hv.upload_image(str(path), pool, sha, progress)
+        ledger.update(rid, state="created", ref=res.ref, name=res.name)
+        return res.ref
+
+    def _set_runtime(self, slot: str, stage: str, error: dict[str, Any] | None = None) -> None:
+        self.state.deploy_runtime[slot] = {"stage": stage, "error": error}
+        self.state.status_cache.pop(slot, None)
+
+    def _create_one(
+        self, ctx: JobContext, hv: Hypervisor, s: Server, answer: dict, refs: dict[tuple[str, str], str], ledger: Ledger
+    ) -> None:
+        hv_id = str(s.hypervisor_id)
+        pool = str(s.placement.pool or s.placement.datastore)
+        self._set_runtime(s.slot, "disk")
+        try:
+            spec = VmSpec(
+                slot=s.slot, hostname=s.hostname, vcpu=s.vcpu, memory_gb=s.memory_gb, data_disk_gb=s.data_disk_gb,
+                full_copy=s.full_copy, placement=s.placement.model_dump(), image_ref=refs[(hv_id, pool)],
+                seed_iso=seediso.build_seed_iso(s.hostname, answer, None, self.state.passphrase),
+            )  # fmt: skip
+            ids: dict[tuple[str, str], str] = {}
+            for planned in hv.planned_resources(spec):  # written BEFORE anything is made
+                ids[(planned.kind, planned.name)] = ledger.add(
+                    planned.kind, hv_id, planned.name, planned.ref, planned.location, s.slot
+                )
+
+            def on_created(res: CreatedResource) -> None:
+                rid = ids.get((res.kind, res.name)) or ledger.add(res.kind, hv_id, res.name, res.ref, res.location, s.slot)
+                ledger.update(rid, state="created", ref=res.ref, location=res.location)
+                ctx.log(f"{s.hostname}: {res.kind} {res.name} 생성")
+
+            ref = hv.create_vm(spec, on_created)
+            hv.power_on(ref)
+            ctx.log(f"{s.hostname}: 전원을 켰습니다.")
+            self._set_runtime(s.slot, "power_on")
+        except ManagerError as e:
+            self._set_runtime(s.slot, "failed", {"code": e.code, "message": e.message, "hint": e.hint, "exit_code": None})
+            raise
+        except Exception:
+            self._set_runtime(
+                s.slot, "failed",
+                {"code": "internal_error", "message": "VM 생성 중 내부 오류가 발생했습니다.", "hint": "로그를 확인하세요.", "exit_code": None},
+            )  # fmt: skip
+            raise
+
+    # ---- status ------------------------------------------------------------------------------------------
+    def status(self, fresh: bool = False) -> dict[str, Any]:
+        project = self.project()
+        data = self.ledger().read()
+        if data is None:
+            return {"deploy_id": None, "cluster_join_started": False, "vms": []}
+        resources = [r for r in data["resources"] if r.get("state") != "deleted"]
+        slots: list[tuple[str, str, Server | None]] = [(s.slot, s.hostname, s) for s in project.servers]
+        known = {s for s, _h, _o in slots}
+        for r in resources:
+            if r.get("kind") == "vm" and r.get("slot") not in known:
+                slots.append((str(r.get("slot")), str(r.get("name")), None))
+        stages = self._hypervisor_stages(resources, fresh)
+        key = self._key_or_none()
+        now = time.monotonic()
+        todo: list[tuple[str, str, Server | None]] = []
+        out: dict[str, dict[str, Any]] = {}
+        for slot, host, srv in slots:
+            cached = self.state.status_cache.get(slot)
+            if not fresh and cached and now - cached[0] < self.state.status_ttl:
+                out[slot] = cached[1]
+            else:
+                todo.append((slot, host, srv))
+        if todo:
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                futs = {
+                    slot: pool.submit(self._vm_status, slot, host, srv, resources, stages.get(slot), key)
+                    for slot, host, srv in todo
+                }
+                for slot, fut in futs.items():
+                    out[slot] = fut.result()
+                    self.state.status_cache[slot] = (now, out[slot])
+        return {
+            "deploy_id": data.get("deploy_id"),
+            "cluster_join_started": bool(data.get("cluster_join_started")),
+            "vms": [out[slot] for slot, _h, _o in slots],
+        }
+
+    def _key_or_none(self) -> str | None:
+        try:
+            return self._need_key()
+        except ManagerError:
+            return None
+
+    def _hypervisor_stages(self, resources: list[dict[str, Any]], fresh: bool) -> dict[str, str]:
+        """slot -> stage seen by the hypervisor (virsh domstate). One connection per hypervisor."""
+        by_hv: dict[str, list[dict[str, Any]]] = {}
+        for r in resources:
+            if r.get("kind") == "vm" and r.get("state") == "created" and r.get("ref"):
+                by_hv.setdefault(str(r.get("hypervisor_id")), []).append(r)
+        stages: dict[str, str] = {}
+        for hv_id, vms in by_hv.items():
+            try:
+                hv = self.state.hypervisor(hv_id)
+            except ManagerError:
+                continue
+            try:
+                for r in vms:
+                    stages[str(r["slot"])] = hv.vm_stage(str(r["ref"]))
+            except ManagerError:
+                pass  # unreachable host: keep the last known stage
+            finally:
+                hv.close()
+        return stages
+
+    def _vm_status(
+        self, slot: str, host: str, srv: Server | None, resources: list[dict[str, Any]], hv_stage: str | None, key: str | None
+    ) -> dict[str, Any]:
+        out: dict[str, Any] = {"slot": slot, "hostname": host, "stage": "pending", "firstboot": None, "error": None}
+        rt = self.state.deploy_runtime.get(slot)
+        mine = [r for r in resources if r.get("slot") == slot]
+        if rt and rt["stage"] == "failed":
+            out.update(stage="failed", error=rt["error"])
+            return out
+        if mine:
+            out["stage"] = "disk"
+        vm = next((r for r in mine if r["kind"] == "vm" and r.get("state") == "created"), None)
+        if vm is None:
+            return out
+        out["stage"] = hv_stage or (rt["stage"] if rt else "power_on")
+        if out["stage"] in ("power_on", "firstboot") and key is not None and srv is not None and srv.ip:
+            status = self._read_vm_status(srv.ip, key)
+            if status is not None:
+                out.update(stage=stage_of(status), firstboot=status, error=error_of(status))
+        return out
+
+    def _read_vm_status(self, ip: str, key: str) -> dict[str, Any] | None:
+        try:
+            conn = self.state.vm_connect(ip, key)
+        except ManagerError:
+            return None  # not up yet
+        try:
+            return read_status(conn)
+        except ManagerError:
+            return None
+        finally:
+            conn.close()
+
+    # ---- cluster-join (screen 11) and H&C confirm (12) ---------------------------------------------------------
+    def controller(self) -> Server:
+        from bpdeploy.model import effective_cluster
+
+        project = self.project()
+        answer = validation.build_answer(project)
+        names = [h["name"] for h in answer["hosts"]]
+        name = effective_cluster(answer, names, answer["site"]["mode"]).get("controller")
+        srv = next((s for s in project.servers if s.hostname == name), None)
+        if srv is None or not srv.ip:
+            raise ManagerError(422, "no_controller", "컨트롤러 서버를 찾을 수 없습니다.", "응답 파일의 cluster.controller를 확인하세요.")
+        return srv
+
+    def _controller_run(self, ctx: JobContext, argv: list[str]) -> int:
+        srv, key = self.controller(), self._need_key()
+        ctx.log(f"컨트롤러 {srv.hostname}({srv.ip})에서 실행: {' '.join(argv)}")
+        conn = self.state.vm_connect(srv.ip, key)
+        try:
+            return conn.stream(argv, ctx.log, lambda: False)
+        finally:
+            conn.close()
+
+    def cluster_join(self, from_step: str | None) -> Job:
+        project = self.project()
+        ledger = self.ledger()
+        if ledger.read() is None:
+            raise ManagerError(409, "no_deploy", "배포 기록이 없습니다.", "먼저 10단계에서 배포하세요.")
+        if from_step is not None and not STEP_RE.match(from_step):
+            raise ManagerError(400, "bad_step", "시작 단계가 올바르지 않습니다.", "J00~J90 중에서 고르세요.")
+        self.controller()
+        self._need_key()
+        status = self.status(fresh=True)
+        waiting = [v["hostname"] or v["slot"] for v in status["vms"] if v["stage"] != "done"]
+        if not status["vms"] or waiting:
+            raise ManagerError(
+                409, "vms_not_done", f"first-boot가 끝나지 않은 VM이 있습니다: {', '.join(waiting) or '없음'}",
+                "모든 VM이 [완료]가 된 뒤 다시 누르세요.",
+            )  # fmt: skip
+        argv = ["bp-cluster-join"]
+        if project.topology == "single":
+            argv.append("--local")
+        if from_step:
+            argv += ["--from", from_step]
+
+        def run(ctx: JobContext) -> dict[str, Any]:
+            rc = self._controller_run(ctx, argv)
+            if rc == 0:
+                return {"exit_code": 0}
+            if rc == 7:  # J70 stopped for the person: not an error
+                ctx.log("H&C 등록을 기다립니다. Service Provider에서 등록한 뒤 12단계에서 [등록 완료]를 누르세요.")
+                ctx.set_state("waiting_operator")
+                return {"exit_code": 7}
+            raise failure(rc)
+
+        job = self.state.jobs.submit("cluster_join", run)
+        ledger.set_cluster_join_started()  # from now on "전체 정리" is blocked
+        return job
+
+    def hc_confirm(self) -> Job:
+        waiting = [j for j in self.state.jobs.list() if j.kind == "cluster_join" and j.state == "waiting_operator"]
+        if not waiting:
+            raise ManagerError(
+                409, "not_waiting", "H&C 등록을 기다리는 클러스터 구성 작업이 없습니다.", "11단계에서 클러스터 구성을 먼저 실행하세요."
+            )
+        target = waiting[-1]
+
+        def run(ctx: JobContext) -> dict[str, Any]:
+            rc = self._controller_run(ctx, ["bp-cluster-join", "--confirm", "hc"])
+            if rc != 0:
+                raise failure(rc)
+            self.state.jobs.resolve(target.id, "succeeded")
+            return {"exit_code": 0}
+
+        return self.state.jobs.submit("hc_confirm", run)
+
+    # ---- cleanup preview (nothing is deleted here) ----------------------------------------------------------------
+    def cleanup_preview(self, mode: str, slot: str | None) -> dict[str, Any]:
+        data = self.ledger().read()
+        if data is None:
+            raise ManagerError(404, "no_ledger", "배포 기록이 없습니다.", "아직 배포하지 않았습니다.")
+        if mode not in ("recreate_vm", "all"):
+            raise ManagerError(400, "bad_mode", "정리 방식이 올바르지 않습니다.", "recreate_vm 또는 all 중에서 고르세요.")
+        if mode == "all" and data.get("cluster_join_started"):
+            raise ManagerError(
+                409, "cluster_join_started", "클러스터 구성이 시작되어 전체 정리를 할 수 없습니다.",
+                "DB 복제가 걸린 상태라 일부만 지우면 더 꼬입니다. 실패 단계부터 [이어서 하기]만 쓰세요.",
+            )  # fmt: skip
+        live = [r for r in data["resources"] if r.get("state") in LIVE]
+        if mode == "recreate_vm":
+            if not slot:
+                raise ManagerError(400, "need_slot", "다시 만들 VM(슬롯)을 지정하세요.", "")
+            live = [r for r in live if r.get("slot") == slot]
+            if not live:
+                raise ManagerError(404, "no_resources", f"{slot}에 지울 자원이 기록에 없습니다.", "")
+        confirm_id = "c-" + secrets.token_hex(8)
+        self.state.cleanup_previews[confirm_id] = live
+        return {"confirm_id": confirm_id, "resources": live}

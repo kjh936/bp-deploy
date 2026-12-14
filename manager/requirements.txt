@@ -1,10 +1,11 @@
 # Runtime dependencies of the deploy manager (bundled by PyInstaller; never installed at a site).
-# Stage 1 uses only the first group. paramiko, pyVmomi and pycdlib arrive with stage 2 and 3.
+# paramiko (SSH to KVM hosts and VMs) and pycdlib (seed ISO) are used since stage 2; pyVmomi arrives with stage 3.
 fastapi>=0.110
 uvicorn>=0.27
 python-multipart>=0.0.9
 PyYAML>=6.0
 cryptography>=41  # bpdeploy.derive (Scrypt, HKDF, Ed25519)
-# stage 2 (KVM): paramiko, pycdlib
+paramiko>=3.4
+pycdlib>=1.14
 # stage 3 (VMware): pyvmomi
 # tests only: httpx, pytest
