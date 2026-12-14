@@ -1,0 +1,38 @@
+---
+# B70 bp_image_services defaults.
+bp_image_services_catalog_dir: "{{ (playbook_dir ~ '/../../catalog') | realpath }}"
+# Services that stay enabled: OS basics and guest agents. Everything else from the catalog is disabled.
+bp_image_services_keep_enabled: [chronyd, iptables]
+# Design "골든 이미지 빌드 절차" step 10 list (always disabled, even if the catalog changes).
+bp_image_services_design_disable:
+  - mariadb
+  - mongod
+  - redis
+  - redis-sentinel
+  - nginx
+  - keepalived
+  - elasticsearch
+  - users-auth
+# TODO(BP 확인) [추정] BP unit names are not in the design. Units shipped by these RPMs are disabled too,
+# and bp_image_services_extra lets you add names without a code change.
+bp_image_services_bp_packages: [servicepattern-core, servicepattern-web]
+bp_image_services_extra: []
+bp_image_services_unit_globs: '^/(usr/lib|lib|etc)/systemd/system/[^/]+\.service$'
+bp_image_services_firstboot_unit: bp-firstboot.service
+# Units that must be enabled in the image (design: only bp-firstboot.service of ours).
+bp_image_services_must_enable: [bp-firstboot.service, sshd.service, chronyd.service]
+bp_image_services_release_file: /etc/bp-image-release
+bp_image_services_release_schema: 1
+# [추정] tool version string; the contract example is 0.1.0. Override with -e from bin/bp-image-build.
+bp_image_services_tool_version: "0.1.0"
+bp_image_services_release_rpms:
+  - servicepattern-core
+  - servicepattern-web
+  - MariaDB-server
+  - mongodb-org-server
+  - redis
+  - nginx
+  - keepalived
+  - java-11-openjdk
+  - elasticsearch
+  - influxdb

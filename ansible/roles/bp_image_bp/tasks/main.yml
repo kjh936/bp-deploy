@@ -1,0 +1,129 @@
+---
+# B50: BP RPMs, bp-deploy tool (with offline collection bundle), bp-firstboot.service.
+- name: Install tool packages
+  ansible.builtin.dnf:
+    name: "{{ bp_image_bp_tool_packages }}"
+    state: present
+  tags: [B50]
+
+- name: Create the tool directory
+  ansible.builtin.file:
+    path: "{{ bp_image_bp_tool_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [B50]
+
+- name: Copy the tool into place
+  ansible.builtin.copy:
+    src: "{{ bp_image_bp_tool_src }}/{{ item }}/"
+    dest: "{{ bp_image_bp_tool_dir }}/{{ item }}/"
+    remote_src: true
+    owner: root
+    group: root
+    mode: preserve
+  loop: "{{ bp_image_bp_tool_subdirs }}"
+  when: bp_image_bp_tool_src != bp_image_bp_tool_dir
+  tags: [B50]
+
+- name: Install BP RPMs without GPG check
+  ansible.builtin.dnf:
+    name: "{{ bp_image_cfg.rpms[item] }}"
+    state: present
+    disable_gpg_check: true
+  loop: "{{ bp_image_bp_rpm_keys }}"
+  when: (bp_image_cfg.rpms | default({})).get(item)
+  tags: [B50]
+
+- name: Verify BP RPMs are installed
+  ansible.builtin.command: "rpm -q {{ item }}"  # noqa: command-instead-of-module
+  loop: "{{ bp_image_bp_check_rpms }}"
+  register: bp_image_bp_rpm_check
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+  tags: [B50]
+
+- name: Create the RPM defaults snapshot directory
+  ansible.builtin.file:
+    path: "{{ bp_image_bp_defaults_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  tags: [B50]
+
+- name: Check BP config files shipped by the RPMs
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: "{{ bp_image_bp_config_files }}"
+  register: bp_image_bp_config_stat
+  tags: [B50]
+
+- name: Keep a copy of the RPM default config files for the seal step
+  ansible.builtin.copy:
+    src: "{{ item.item }}"
+    dest: "{{ bp_image_bp_defaults_dir }}/{{ item.item | basename }}"
+    remote_src: true
+    force: false
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ bp_image_bp_config_stat.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.stat.exists
+  tags: [B50]
+
+- name: Link operator commands
+  ansible.builtin.file:
+    src: "{{ bp_image_bp_tool_dir }}/bin/{{ item }}"
+    dest: "{{ bp_image_bp_link_dir }}/{{ item }}"
+    state: link
+    force: true
+  loop: "{{ bp_image_bp_commands }}"
+  tags: [B50]
+
+- name: Check the first-boot unit file in the tool
+  ansible.builtin.stat:
+    path: "{{ bp_image_bp_tool_dir }}/systemd/{{ bp_image_bp_firstboot_unit }}"
+  register: bp_image_bp_unit_stat
+  tags: [B50]
+
+- name: Stop when the first-boot unit file is missing
+  ansible.builtin.fail:
+    msg: |-
+      무엇이: {{ bp_image_bp_tool_dir }}/systemd/{{ bp_image_bp_firstboot_unit }}가 없습니다.
+      왜: 이미지는 bp-firstboot.service를 enable해야 첫 부팅에 배포가 시작됩니다.
+      다음 할 일: 저장소의 systemd/ 폴더에 unit 파일이 있는지 확인하고 B50을 다시 실행하세요.
+  when: not bp_image_bp_unit_stat.stat.exists and not ansible_check_mode
+  tags: [B50]
+
+- name: Find unit files of the tool
+  ansible.builtin.find:
+    paths: "{{ bp_image_bp_tool_dir }}/systemd"
+    patterns: "*.service"
+  register: bp_image_bp_units
+  tags: [B50]
+
+- name: Install unit files of the tool
+  ansible.builtin.copy:
+    src: "{{ item.path }}"
+    dest: "{{ bp_image_bp_unit_dir }}/{{ item.path | basename }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ bp_image_bp_units.files }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  tags: [B50]
+
+- name: Enable bp-firstboot.service
+  ansible.builtin.systemd_service:
+    name: "{{ bp_image_bp_firstboot_unit }}"
+    enabled: true
+    daemon_reload: true
+  ignore_errors: "{{ ansible_check_mode }}"  # unit file does not exist yet in --check on a first run
+  tags: [B50]

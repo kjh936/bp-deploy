@@ -1,0 +1,89 @@
+---
+# B70: disable every BP and DB service, record /etc/bp-image-release.
+- name: Compute the services that must be disabled
+  ansible.builtin.include_tasks: disable_list.yml
+  tags: [B70]
+
+- name: Gather service facts
+  ansible.builtin.service_facts:
+  tags: [B70]
+
+- name: Disable and stop installed services
+  ansible.builtin.systemd_service:
+    name: "{{ item }}.service"
+    enabled: false
+    state: stopped
+  loop: "{{ bp_image_services_disable }}"
+  when: (item ~ '.service') in ansible_facts.services
+  tags: [B70]
+
+- name: Gather package facts for the release record
+  ansible.builtin.package_facts:
+    manager: rpm
+  tags: [B70]
+
+- name: Check the existing release record
+  ansible.builtin.stat:
+    path: "{{ bp_image_services_release_file }}"
+  register: bp_image_services_release_stat
+  tags: [B70]
+
+- name: Load the existing release record
+  ansible.builtin.slurp:
+    src: "{{ bp_image_services_release_file }}"
+  register: bp_image_services_release_old_raw
+  when: bp_image_services_release_stat.stat.exists
+  tags: [B70]
+
+- name: Collect installed RPM versions
+  ansible.builtin.set_fact:
+    bp_image_services_rpm_versions: >-
+      {%- set ns = namespace(found={}) -%}
+      {%- for name in bp_image_services_release_rpms if name in ansible_facts.packages -%}
+      {%- set pkg = ansible_facts.packages[name][0] -%}
+      {%- set ns.found = ns.found | combine({name: pkg.version ~ '-' ~ pkg.release}) -%}
+      {%- endfor -%}
+      {{ ns.found }}
+  tags: [B70]
+
+- name: Build the release record
+  ansible.builtin.set_fact:
+    bp_image_services_release_new: >-
+      {{ {'schema_version': bp_image_services_release_schema,
+          'image_name': 'bp-' ~ bp_image_cfg.bp_version ~ '-ol' ~ ansible_facts.distribution_version ~ '-' ~ bp_image_services_build_tag,
+          'bp_version': bp_image_cfg.bp_version | string,
+          'os_release': ansible_facts.distribution_version,
+          'build': bp_image_services_build_tag,
+          'tool_version': bp_image_services_tool_version,
+          'repo_mode': bp_image_cfg.repo_mode | default('online'),
+          'rpms': bp_image_services_rpm_versions} }}
+  vars:
+    bp_image_services_build_tag: "b{{ '%02d' | format(bp_image_cfg.build | string | regex_replace('^b', '') | int) }}"
+  tags: [B70]
+
+- name: Keep built_at when nothing else changed
+  ansible.builtin.set_fact:
+    bp_image_services_release_final: >-
+      {{ bp_image_services_release_new | combine({'built_at': bp_image_services_built_at}) }}
+  vars:
+    bp_image_services_old: >-
+      {{ (bp_image_services_release_old_raw.content | b64decode | from_json)
+         if bp_image_services_release_stat.stat.exists else {} }}
+    bp_image_services_built_at: >-
+      {{ bp_image_services_old.built_at
+         if (bp_image_services_old | combine({'built_at': ''})) == (bp_image_services_release_new | combine({'built_at': ''}))
+         else ansible_facts.date_time.iso8601 }}
+  tags: [B70]
+
+- name: Write the release record
+  ansible.builtin.copy:
+    dest: "{{ bp_image_services_release_file }}"
+    content: "{{ bp_image_services_release_final | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  tags: [B70]
+
+- name: Verify enabled services
+  ansible.builtin.include_tasks: verify.yml
+  tags: [B70]

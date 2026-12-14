@@ -1,0 +1,105 @@
+---
+# B60: pin third-party versions; in offline mode keep the installed RPMs as a local repository.
+- name: Gather installed package facts
+  ansible.builtin.package_facts:
+    manager: rpm
+  tags: [B60]
+
+- name: Read current version locks
+  ansible.builtin.command: dnf -q versionlock list
+  register: bp_image_pin_locked
+  changed_when: false
+  check_mode: false
+  tags: [B60]
+
+- name: Lock installed third-party versions
+  ansible.builtin.command: "dnf -q versionlock add {{ item }}"
+  loop: "{{ bp_image_pin_versionlock_packages }}"
+  when:
+    - item in ansible_facts.packages
+    - not (bp_image_pin_locked.stdout | regex_search('(^|\n)' ~ (item | regex_escape) ~ '-[0-9]+:'))
+  changed_when: true
+  tags: [B60]
+
+- name: Find cached RPMs
+  ansible.builtin.find:
+    paths: "{{ bp_image_pin_dnf_cache }}"
+    patterns: "*.rpm"
+    recurse: true
+  register: bp_image_pin_cached
+  when: (bp_image_cfg.repo_mode | default('online')) == 'offline'
+  tags: [B60]
+
+- name: Create the local repository directory
+  ansible.builtin.file:
+    path: "{{ bp_image_pin_local_repo }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: (bp_image_cfg.repo_mode | default('online')) == 'offline'
+  tags: [B60]
+
+- name: Keep cached RPMs in the local repository
+  ansible.builtin.copy:
+    src: "{{ item.path }}"
+    dest: "{{ bp_image_pin_local_repo }}/{{ item.path | basename }}"
+    remote_src: true
+    force: false
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ bp_image_pin_cached.files }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  register: bp_image_pin_copied
+  when: (bp_image_cfg.repo_mode | default('online')) == 'offline'
+  tags: [B60]
+
+- name: Keep BP RPMs in the local repository
+  ansible.builtin.copy:
+    src: "{{ item.value }}"
+    dest: "{{ bp_image_pin_local_repo }}/{{ item.value | basename }}"
+    remote_src: true
+    force: false
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ (bp_image_cfg.rpms | default({})) | dict2items | selectattr('value') | list }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: bp_image_pin_copied_bp
+  when: (bp_image_cfg.repo_mode | default('online')) == 'offline'
+  tags: [B60]
+
+- name: Check the local repository metadata
+  ansible.builtin.stat:
+    path: "{{ bp_image_pin_local_repo }}/repodata/repomd.xml"
+  register: bp_image_pin_repomd
+  when: (bp_image_cfg.repo_mode | default('online')) == 'offline'
+  tags: [B60]
+
+- name: Create local repository metadata
+  ansible.builtin.command: "createrepo_c --update {{ bp_image_pin_local_repo }}"
+  when:
+    - (bp_image_cfg.repo_mode | default('online')) == 'offline'
+    - not bp_image_pin_repomd.stat.exists or bp_image_pin_copied is changed or bp_image_pin_copied_bp is changed
+  changed_when: true
+  tags: [B60]
+
+- name: Register the local repository
+  ansible.builtin.template:
+    src: bp-local.repo.j2
+    dest: "{{ bp_image_pin_local_repo_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: (bp_image_cfg.repo_mode | default('online')) == 'offline'
+  tags: [B60]
+
+- name: Switch third-party repositories off in offline mode
+  ansible.builtin.include_role:
+    name: "{{ playbook_dir }}/../roles/bp_image_thirdparty"  # noqa: role-name[path]
+    tasks_from: repos.yml
+  when: (bp_image_cfg.repo_mode | default('online')) == 'offline'
+  tags: [B60]

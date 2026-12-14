@@ -1,0 +1,40 @@
+---
+# Rebuild every initramfs when one of them lacks a KVM or VMware driver (design: lsinitrd | grep).
+# Also included from bp_image_seal (kernel may have changed since B20).
+- name: Find initramfs images
+  ansible.builtin.find:
+    paths: "{{ bp_image_os_initramfs_dir }}"
+    patterns: "initramfs-*.img"
+    excludes: "*rescue*,*kdump*"
+  register: bp_image_os_initramfs_files
+  tags: [B20, B80]
+
+- name: Read initramfs contents
+  ansible.builtin.command: "lsinitrd {{ item.path }}"
+  loop: "{{ bp_image_os_initramfs_files.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: bp_image_os_initramfs_lists
+  changed_when: false
+  check_mode: false
+  tags: [B20, B80]
+
+- name: Find initramfs images that miss a required driver
+  ansible.builtin.set_fact:
+    bp_image_os_initramfs_missing: >-
+      {%- set ns = namespace(paths=[]) -%}
+      {%- for res in bp_image_os_initramfs_lists.results -%}
+      {%- for marker in bp_image_os_initramfs_markers -%}
+      {%- if marker not in res.stdout and res.item.path not in ns.paths -%}
+      {%- set ns.paths = ns.paths + [res.item.path] -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ ns.paths }}
+  tags: [B20, B80]
+
+- name: Regenerate all initramfs images
+  ansible.builtin.command: dracut -f --regenerate-all
+  when: bp_image_os_initramfs_missing | length > 0
+  changed_when: true
+  tags: [B20, B80]

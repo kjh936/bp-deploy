@@ -1,0 +1,194 @@
+---
+# B80: remove everything that makes clones look identical. Safe to run twice.
+- name: Load the role catalog for data paths
+  ansible.builtin.include_vars:
+    file: "{{ bp_image_seal_catalog_dir }}/roles.yaml"
+    name: bp_image_seal_catalog
+  tags: [B80, verify]
+
+- name: Compute the directories to empty
+  ansible.builtin.set_fact:
+    bp_image_seal_data_dirs:
+      - "{{ bp_image_seal_catalog.data_paths.mysql }}"
+      - "{{ bp_image_seal_catalog.data_paths.mongo }}"
+      - "{{ bp_image_seal_redis_dir }}"
+    bp_image_seal_all_dirs: >-
+      {{ [bp_image_seal_catalog.data_paths.mysql, bp_image_seal_catalog.data_paths.mongo, bp_image_seal_redis_dir]
+         + bp_image_seal_clean_dirs_extra }}
+  tags: [B80, verify]
+
+- name: Gather service facts
+  ansible.builtin.service_facts:
+  tags: [B80]
+
+- name: Stop when a database service is still running
+  ansible.builtin.fail:
+    msg: |-
+      무엇이: {{ item }} 서비스가 실행 중입니다.
+      왜: 실행 중인 DB의 데이터 디렉터리를 비우면 데이터가 깨집니다.
+      다음 할 일: B70(서비스 끔)이 끝났는지 확인하세요. 'bp-image-build --tags B70'
+  loop: "{{ bp_image_seal_data_services }}"
+  when: (item ~ '.service') in ansible_facts.services and ansible_facts.services[item ~ '.service'].state == 'running'
+  tags: [B80]
+
+- name: Rebuild initramfs images when a kernel changed since B20
+  ansible.builtin.include_role:
+    name: "{{ playbook_dir }}/../roles/bp_image_os"  # noqa: role-name[path]
+    tasks_from: initramfs.yml
+  tags: [B80]
+
+- name: Truncate machine-id (the file stays)
+  ansible.builtin.copy:
+    content: ""
+    dest: "{{ bp_image_seal_machine_id }}"
+    owner: root
+    group: root
+    mode: "0444"
+  tags: [B80]
+
+- name: Check the dbus machine-id
+  ansible.builtin.stat:
+    path: "{{ bp_image_seal_dbus_machine_id }}"
+  register: bp_image_seal_dbus_stat
+  tags: [B80]
+
+- name: Remove the dbus machine-id when it is a real file
+  ansible.builtin.file:
+    path: "{{ bp_image_seal_dbus_machine_id }}"
+    state: absent
+  when: bp_image_seal_dbus_stat.stat.exists and not bp_image_seal_dbus_stat.stat.islnk
+  tags: [B80]
+
+- name: Remove the systemd random seed
+  ansible.builtin.file:
+    path: "{{ bp_image_seal_random_seed }}"
+    state: absent
+  tags: [B80]
+
+- name: Find SSH host keys
+  ansible.builtin.find:
+    paths: "{{ bp_image_seal_ssh_dir }}"
+    patterns: "{{ bp_image_seal_ssh_pattern }}"
+  register: bp_image_seal_ssh_keys
+  tags: [B80]
+
+- name: Remove SSH host keys
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ bp_image_seal_ssh_keys.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+  tags: [B80]
+
+- name: Find NetworkManager connection profiles
+  ansible.builtin.find:
+    paths: "{{ bp_image_seal_nm_dir }}"
+    patterns: "*"
+    file_type: any
+  register: bp_image_seal_nm_profiles
+  tags: [B80]
+
+- name: Remove NetworkManager connection profiles
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ bp_image_seal_nm_profiles.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+  tags: [B80]
+
+- name: Find data, log and state entries to empty
+  ansible.builtin.find:
+    paths: "{{ item }}"
+    patterns: "*"
+    file_type: any
+    hidden: true
+  loop: "{{ bp_image_seal_all_dirs }}"
+  register: bp_image_seal_entries
+  tags: [B80]
+
+- name: Empty data, log and state directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ bp_image_seal_entries.results | map(attribute='files') | flatten }}"
+  loop_control:
+    label: "{{ item.path }}"
+  tags: [B80]
+
+- name: Find files matching seal patterns
+  ansible.builtin.find:
+    paths: "{{ item.path }}"
+    patterns: "{{ item.pattern }}"
+    file_type: any
+  loop: "{{ bp_image_seal_remove_globs }}"
+  loop_control:
+    label: "{{ item.path }}/{{ item.pattern }}"
+  register: bp_image_seal_glob_hits
+  tags: [B80]
+
+- name: Remove files matching seal patterns
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ bp_image_seal_glob_hits.results | map(attribute='files') | flatten }}"
+  loop_control:
+    label: "{{ item.path }}"
+  tags: [B80]
+
+- name: Remove single files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ bp_image_seal_remove_files }}"
+  tags: [B80]
+
+- name: Check the RPM default copies of BP config files
+  ansible.builtin.stat:
+    path: "{{ bp_image_seal_defaults_dir }}/{{ item | basename }}"
+  loop: "{{ bp_image_seal_bp_config_files }}"
+  register: bp_image_seal_default_stat
+  tags: [B80]
+
+- name: Restore BP config files to the RPM default
+  ansible.builtin.copy:
+    src: "{{ bp_image_seal_defaults_dir }}/{{ item.item | basename }}"
+    dest: "{{ item.item }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ bp_image_seal_default_stat.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.stat.exists
+  tags: [B80]
+
+- name: Remove BP config files that the RPM did not ship
+  ansible.builtin.file:
+    path: "{{ item.item }}"
+    state: absent
+  loop: "{{ bp_image_seal_default_stat.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: not item.stat.exists
+  tags: [B80]
+
+- name: Find the package cache
+  ansible.builtin.find:
+    paths: "{{ bp_image_seal_dnf_cache }}"
+    file_type: file
+    recurse: true
+  register: bp_image_seal_cache
+  tags: [B80]
+
+- name: Clean the package cache
+  ansible.builtin.command: dnf clean all
+  when: bp_image_seal_cache.files | length > 0
+  changed_when: true
+  tags: [B80]
+
+- name: Verify the sealed state
+  ansible.builtin.include_tasks: verify.yml
+  tags: [B80, verify]

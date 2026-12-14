@@ -1,0 +1,25 @@
+---
+# Third-party repo files. Included from B40 and again from B60 (offline mode switches them off).
+- name: Check whether the local repository is ready
+  ansible.builtin.stat:
+    path: "{{ bp_image_thirdparty_local_repo }}/repodata/repomd.xml"
+  register: bp_image_thirdparty_local_stat
+  tags: [B40, B60]
+
+- name: Decide whether third-party repos are switched off
+  ansible.builtin.set_fact:
+    bp_image_thirdparty_local_ready: >-
+      {{ (bp_image_cfg.repo_mode | default('online')) == 'offline' and bp_image_thirdparty_local_stat.stat.exists }}
+  tags: [B40, B60]
+
+- name: Write third-party repository files
+  ansible.builtin.template:
+    src: bp-repo.repo.j2
+    dest: "{{ bp_image_thirdparty_repo_dir }}/bp-{{ item.key }}.repo"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ bp_image_thirdparty_repos | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  tags: [B40, B60]

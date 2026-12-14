@@ -1,0 +1,10 @@
+---
+# B80: seal the build VM so that clones do not share identity (design "봉인(seal) 단계에서 지우는 것").
+# Run through bin/bp-image-seal. `--tags verify` only checks the sealed state (T-13 precondition).
+# The VM must be powered off afterwards; bin/bp-image-seal --poweroff does that.
+- name: Seal the BP golden image (B80)
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  roles:
+    - { role: ../roles/bp_image_seal, tags: [B80] }  # noqa: role-name[path]
