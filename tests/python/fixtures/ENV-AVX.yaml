@@ -1,0 +1,7 @@
+rule: ENV-AVX
+level: WARN
+call: avx
+pass:
+  - args: {cpuinfo: "processor : 0\nflags : fpu sse avx avx2\n"}
+fail:
+  - args: {cpuinfo: "processor : 0\nflags : fpu sse sse2\n"}

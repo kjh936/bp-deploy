@@ -1,0 +1,8 @@
+rule: V-10
+level: ERROR
+base: ha6-lab
+pass:
+  - {}
+fail:
+  - patch: {cluster.mongo.arbiter: __delete__}
+  - patch: {cluster.mongo.arbiter: bp-db1}

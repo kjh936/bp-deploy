@@ -1,0 +1,7 @@
+rule: V-14
+level: WARN
+base: ha6-lab
+pass:
+  - {}
+fail:
+  - patch: {cluster.users_auth: [bp-app1, bp-db1]}

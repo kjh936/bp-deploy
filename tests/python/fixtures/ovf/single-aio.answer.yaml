@@ -1,0 +1,20 @@
+schema_version: 1
+site:
+  name: acme-dev
+  mode: single
+  bp_version: 5.x.y
+  timezone: UTC
+  ntp_servers:
+  - 10.0.6.1
+  dns_servers:
+  - 10.0.6.2
+  cluster_cidr: 10.0.6.0/24
+  interface: auto
+  public_hostname: cc-dev.example.com
+hosts:
+- name: bp-aio
+  ip: 10.0.6.50
+  prefix: 24
+  gateway: 10.0.6.1
+  roles: []
+  bp_components: preset:all

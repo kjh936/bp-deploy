@@ -1,0 +1,8 @@
+rule: V-02
+level: ERROR
+base: ha6-lab
+pass:
+  - {}
+fail:
+  - patch: {site.mode: single}
+  - patch: {hosts: [{name: bp-solo, ip: 10.0.6.21, prefix: 24, gateway: 10.0.6.1, roles: [], bp_components: []}]}

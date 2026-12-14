@@ -1,0 +1,8 @@
+rule: V-24
+level: ERROR
+call: passphrase
+pass:
+  - args: {passphrase: "twelve-chars-ok", confirm: "twelve-chars-ok"}
+fail:
+  - args: {passphrase: "short", confirm: "short"}
+  - args: {passphrase: "twelve-chars-ok", confirm: "twelve-chars-no"}

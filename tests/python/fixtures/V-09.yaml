@@ -1,0 +1,7 @@
+rule: V-09
+level: ERROR
+base: ha6-lab
+pass:
+  - {}
+fail:
+  - patch: {cluster.reporting_db: {master: bp-db2, slave: bp-db1}}

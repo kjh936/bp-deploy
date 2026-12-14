@@ -1,0 +1,7 @@
+rule: V-22
+level: ERROR
+base: ha6-lab
+pass:
+  - {}
+fail:
+  - patch: {"hosts[0].bp_components": "preset:nope"}

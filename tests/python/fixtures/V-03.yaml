@@ -1,0 +1,8 @@
+rule: V-03
+level: ERROR
+base: ha6-lab
+pass:
+  - {}
+fail:
+  - patch: {"hosts[1].name": bp-app1}
+  - patch: {"hosts[0].name": BP_App1}

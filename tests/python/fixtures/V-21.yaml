@@ -1,0 +1,8 @@
+rule: V-21
+level: ERROR
+base: ha6-lab
+pass:
+  - installed_bp_version: "5.x.y"
+  - installed_bp_version: "5.x.y-3.el9"
+fail:
+  - installed_bp_version: "5.9.9"

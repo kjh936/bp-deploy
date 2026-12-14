@@ -1,0 +1,7 @@
+rule: V-06
+level: ERROR
+base: ha6-lab
+pass:
+  - {}
+fail:
+  - patch: {cluster.web: [bp-app1, bp-nope]}

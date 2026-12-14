@@ -1,0 +1,15 @@
+rule: V-17
+level: ERROR
+base: ha6-lab
+pass:
+  - secrets: true
+  - secrets: true
+    passphrase_mode: true
+    secrets_patch: {users_auth.private_key_pem: "", users_auth.public_key_pem: "", tls.server_pem: "", deploy_ssh.private_key: "", mariadb.super_password: ""}
+fail:
+  - secrets: true
+    secrets_patch: {users_auth.enc_key: ""}
+  - secrets: true
+    secrets_patch: {users_auth.enc_key: "__LONG__"}
+  - secrets: true
+    secrets_patch: {mariadb.super_password: ""}
