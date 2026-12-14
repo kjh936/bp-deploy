@@ -248,25 +248,34 @@ def test_cluster_join_default_from_confirm_local(env: dict[str, Path], monkeypat
     argv = _call(env)["argv"]
     assert json.loads(argv[argv.index("-e") + 1])["bp_force"] == ["J10"]
 
+    for done in (env["var"] / "state").glob("J*.json"):  # --local skips ansible once J90 is done (D-50)
+        done.unlink()
     assert cli.cluster_join_main(["--local"]) == 0
-    assert tags() == ["J40", "J50", "J60", "J70"] and "-c" in _call(env)["argv"]
+    assert tags() == ["J20", "J40", "J50", "J60", "J70"] and "-c" in _call(env)["argv"]
+    assert "bp_confirm_hc" not in json.loads(_call(env)["argv"][_call(env)["argv"].index("-e") + 1])
 
     assert cli.cluster_join_main(["--cluster", "east"]) == 0
     argv = _call(env)["argv"]
     assert argv[argv.index("--limit") + 1] == "cluster_east"
+    assert "bp_cluster_name" not in json.loads(argv[argv.index("-e") + 1])
 
     # --confirm hc needs J70 to have stopped first
     assert cli.cluster_join_main(["--confirm", "hc"]) == 4
+    (env["var"] / "state" / "J90.json").unlink()
     monkeypatch.setenv("FAKE_MODE", "waiting")
     assert cli.cluster_join_main(["--local"]) == 7
     monkeypatch.delenv("FAKE_MODE")
+    # D-50: J70 already waiting -> no ansible run, exit 7
+    Path(os.environ["FAKE_OUT"]).unlink()
+    assert cli.cluster_join_main(["--local"]) == 7
+    assert not Path(os.environ["FAKE_OUT"]).exists()
     j70 = env["var"] / "state" / "J70.json"
     for old in (j70, env["var"] / "report.json"):  # files of an earlier run
         os.utime(old, (time.time() - 60, time.time() - 60))
     assert cli.cluster_join_main(["--confirm", "hc"]) == 0
     assert tags() == ["J80", "J90"]
     argv = _call(env)["argv"]
-    assert json.loads(argv[argv.index("-e") + 1])["bp_confirm_hc"] is True
+    assert "bp_confirm_hc" not in json.loads(argv[argv.index("-e") + 1])
 
 
 def test_cluster_join_waiting_operator_is_7_and_report(env: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -428,6 +437,7 @@ def test_bin_scripts_exist_and_run(env: dict[str, Path]) -> None:
 def test_systemd_units() -> None:
     fb = (ROOT / "systemd" / "bp-firstboot.service").read_text()
     assert "ExecStart=/opt/bp-deploy/bin/bp-firstboot" in fb and "Type=oneshot" in fb
+    assert "ConditionPathExists" not in fb  # a failed run must resume after reboot (F90 disables the unit)
     join = (ROOT / "systemd" / "bp-cluster-join-local.service").read_text()
     assert "Type=oneshot" in join
     assert "After=network-online.target bp-firstboot.service" in join
@@ -438,3 +448,11 @@ def test_systemd_units() -> None:
 
 def test_paths_default_root_is_install_dir() -> None:
     assert Paths().root == ROOT
+
+
+def test_cluster_join_local_done_skips_ansible(env: dict[str, Path]) -> None:
+    state = env["var"] / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "J90.json").write_text(json.dumps({"step": "J90", "playbook": "cluster-join", "status": "done"}))
+    assert cli.cluster_join_main(["--local"]) == 0
+    assert not Path(os.environ["FAKE_OUT"]).exists()

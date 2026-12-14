@@ -558,7 +558,7 @@ def cluster_join_main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--from", dest="from_step", metavar="STEP", help="이 단계부터 실행(예: --from J20)")
     parser.add_argument("--confirm", metavar="hc", help="H&C 등록을 마친 뒤 J80, J90 실행(--confirm hc)")
-    parser.add_argument("--local", action="store_true", help="single 모드: 이 VM에서 J40, J50, J60, J70만 실행")
+    parser.add_argument("--local", action="store_true", help="single 모드: 이 VM에서 J20, J40, J50, J60, J70만 실행")
     parser.add_argument("--cluster", metavar="NAME", help="클러스터 하나만 처리(--limit cluster_<NAME>)")
     parser.add_argument(
         "--force", action="append", default=[], metavar="STEP", help="되돌리기 어려운 단계 허용(예: J10)"
@@ -621,6 +621,14 @@ def cluster_join_main(argv: list[str] | None = None) -> int:
         )
         return EXIT_LOCKED
     try:
+        if args.local:
+            # D-50: do not restart BP on every reboot once J70 is waiting or J90 is done
+            states = runner_mod.read_states(paths.state_dir)
+            by_step = {s.get("step"): s.get("status") for s in states}
+            if by_step.get("J90") == "done":
+                return 0
+            if by_step.get("J70") == "waiting_operator":
+                return EXIT_OPERATOR
         if args.confirm or (from_step in runner_mod.JOIN_CONFIRM):
             j70 = runner_mod.read_states(paths.state_dir)
             status = next((s.get("status") for s in j70 if s.get("step") == "J70"), None)
@@ -636,10 +644,6 @@ def cluster_join_main(argv: list[str] | None = None) -> int:
                 )
                 return EXIT_STEP_FAILED
         started_iso, started_ts = runner_mod.now_iso(), time.time()
-        extra: dict[str, Any] = {"bp_confirm_hc": bool(args.confirm or from_step in runner_mod.JOIN_CONFIRM)}
-        extra["bp_join_local"] = bool(args.local)
-        if args.cluster:
-            extra["bp_cluster_name"] = args.cluster
         cmd = runner_mod.playbook_command(
             paths,
             "cluster-join.yml",
@@ -649,7 +653,6 @@ def cluster_join_main(argv: list[str] | None = None) -> int:
             debug=args.debug,
             local=args.local,
             limit=f"cluster_{args.cluster}" if args.cluster else None,
-            extra_vars=extra,
         )
         env = runner_mod.playbook_env(paths, "cluster-join", started=started_iso, check=args.check)
         rc = runner_mod.run_playbook(cmd, env, paths.ansible_dir)

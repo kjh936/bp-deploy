@@ -2,7 +2,6 @@
 Description=Bright Pattern first-boot configuration (F00-F90)
 After=network-online.target
 Wants=network-online.target
-ConditionPathExists=!/var/lib/bp-deploy/state/F90.json
 
 [Service]
 Type=oneshot

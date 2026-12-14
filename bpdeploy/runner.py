@@ -33,7 +33,7 @@ PYTHON_STEP_NAMES = {"F00": "inputs", "F05": "validate"}
 JOIN_STEPS = ["J00", "J10", "J15", "J20", "J30", "J40", "J50", "J60", "J70", "J80", "J90"]
 JOIN_BEFORE_CONFIRM = JOIN_STEPS[: JOIN_STEPS.index("J70") + 1]  # J00..J70 (J70 stops and waits for the operator)
 JOIN_CONFIRM = ["J80", "J90"]
-JOIN_LOCAL = ["J40", "J50", "J60", "J70"]  # single mode (design: bp-cluster-join-local.service)
+JOIN_LOCAL = ["J20", "J40", "J50", "J60", "J70"]  # single mode (design: bp-cluster-join-local.service)
 
 
 @dataclass
