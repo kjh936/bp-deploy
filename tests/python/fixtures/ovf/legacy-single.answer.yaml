@@ -1,6 +1,6 @@
 schema_version: 1
 site:
-  name: acme-dev
+  name: cc-dev.example.com
   mode: single
   bp_version: 5.x.y
   timezone: UTC

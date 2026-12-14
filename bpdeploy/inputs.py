@@ -135,11 +135,9 @@ def seed_mounted(runner: Runner = default_runner, mountpoint: str = SEED_MOUNT) 
     Path(mountpoint).mkdir(parents=True, exist_ok=True)
     rc, _ = runner(["mount", "-o", "ro,nosuid,nodev", device, mountpoint])
     if rc != 0:
-        raise BpError(
-            EXIT_NO_INPUT,
-            f"seed ISO({device})를 마운트하지 못했습니다.",
-            "ISO가 VM CD-ROM에 연결되어 있는지 확인하세요.",
-        )
+        # the device may not be ready yet: same as "no seed ISO", the caller retries (design: 30s x 10)
+        yield None
+        return
     try:
         yield Path(mountpoint)
     finally:
@@ -165,6 +163,8 @@ def guestinfo_keys(catalog: Catalog) -> list[str]:
                     slots.append(s)
     for s in slots:
         keys += [f"bp.slot.{s}.hostname", f"bp.slot.{s}.ip"]
+    for tname, topo in catalog.topologies.items():
+        keys += [f"bp.option.{tname}.{s}" for s in (topo.get("slots") or {})]
     return keys
 
 

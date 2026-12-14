@@ -57,6 +57,10 @@ def compute_node_roles(model: SiteModel, catalog: Catalog) -> dict[str, NodeRole
         for role in h.roles:
             if role in catalog.host_assignable_roles:
                 give(h.name, role)
+        if model.mode == "single":
+            # D-32: single mode is the all-in-one dev host; RTP and screen recording always run on it.
+            give(h.name, "rtp")
+            give(h.name, "screen")
 
     # data path name for each role (from catalog data_path), e.g. config-db -> mysql
     path_to_name = {path: name for name, path in catalog.data_paths.items()}

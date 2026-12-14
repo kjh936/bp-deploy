@@ -13,6 +13,8 @@ bp_roles:
 - config-server
 - web
 - users-auth
+- rtp
+- screen
 bp_positions:
   config-db: master
   mongo: member
@@ -42,6 +44,8 @@ bp_volumes: []
 bp_data_roles:
 - mysql
 - mongo
+- audio
+- screens
 bp_run_dbcreate: true
 mariadb_server_id: 11
 mongo_priority: 1

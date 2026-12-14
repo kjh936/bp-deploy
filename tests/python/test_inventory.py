@@ -100,6 +100,8 @@ def test_single_group_membership() -> None:
         "config_servers",
         "users_auth",
         "web",
+        "rtp",
+        "screen",
         "cluster_default",
     }
     for name, group in ch.items():

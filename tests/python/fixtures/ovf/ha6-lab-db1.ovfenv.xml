@@ -26,6 +26,7 @@
          <Property oe:key="bp.vip" oe:value="10.0.6.100"/>
          <Property oe:key="bp.bp_version" oe:value="5.x.y"/>
          <Property oe:key="bp.site_name" oe:value="acme-seoul"/>
+         <Property oe:key="bp.option.ha6-lab.db1" oe:value="1"/>
          <Property oe:key="bp.site_passphrase" oe:value="correct horse battery staple"/>
          <Property oe:key="bp.site_passphrase_confirm" oe:value="correct horse battery staple"/>
          <Property oe:key="bp.opt.mongo_auth" oe:value="False"/>

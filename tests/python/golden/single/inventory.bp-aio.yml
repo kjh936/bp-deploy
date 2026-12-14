@@ -39,9 +39,11 @@ all:
       hosts:
         bp-aio: {}
     rtp:
-      hosts: {}
+      hosts:
+        bp-aio: {}
     screen:
-      hosts: {}
+      hosts:
+        bp-aio: {}
     elastic:
       hosts: {}
     cluster_default:

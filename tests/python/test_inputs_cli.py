@@ -328,3 +328,43 @@ def test_compare_fingerprints(tmp_path: Path, capsys: pytest.CaptureFixture) -> 
 def test_module_entry_dispatch(capsys: pytest.CaptureFixture) -> None:
     assert main(["validate", str(EXAMPLES / "answer-single.yaml")]) == 0
     assert main([]) == EXIT_NO_INPUT
+
+
+def test_seed_iso_mount_failure_is_missing_and_retried(tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+    sleeps: list[float] = []
+
+    def runner(cmd):
+        calls.append(list(cmd))
+        if cmd[0] == "blkid":
+            return (0, "/dev/sr0\n") if cmd[-1] == "cidata" else (2, "")
+        if cmd[0] == "mount":
+            return 32, ""
+        return 127, ""
+
+    with pytest.raises(BpError) as exc:
+        inputs.collect_inputs(runner=runner, catalog=CATALOG, retries=10, interval=30, sleep=sleeps.append)
+    assert exc.value.code == EXIT_NO_INPUT and sleeps == [30] * 9
+    assert sum(1 for c in calls if c[0] == "mount") == 10
+
+
+def test_prepare_missing_passphrase_confirm_is_v24(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    xml = "\n".join(line for line in OVF_XML.read_text().splitlines() if "site_passphrase_confirm" not in line)
+    xml_file = tmp_path / "env.xml"
+    xml_file.write_text(xml)
+    assert run_prepare(["--ovf-xml-file", str(xml_file), "--etc-dir", str(tmp_path / "etc")]) == EXIT_VALIDATION
+    assert "V-24" in capsys.readouterr().err
+
+
+def test_prepare_non_string_secret_is_v17(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    secrets = resolve_placeholders(apply_patch(base_secrets(), {"redis.password": 12345678}))
+    seed = write_seed(tmp_path / "seed", answer=load_example("ha6-lab"), secrets=secrets, meta_hostname="bp-db1")
+    assert run_prepare(["--seed-dir", str(seed), "--etc-dir", str(tmp_path / "etc")]) == EXIT_VALIDATION
+    assert "V-17" in capsys.readouterr().err
+
+
+def test_argparse_usage_error_exits_3() -> None:
+    for argv in (["validate", "--no-such-option"], ["prepare", "--retries", "x"]):
+        with pytest.raises(SystemExit) as exc:
+            main(argv)
+        assert exc.value.code == EXIT_NO_INPUT

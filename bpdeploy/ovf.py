@@ -9,8 +9,10 @@ Public API:
 Two shapes of input (design "입력 전달"):
   1. bp.node_name [+ bp.ip/prefix/gateway] [+ bp.answer_b64]: answer file given as gzip + base64.
   2. Wizard keys (categories 1-5: bp.hostname, bp.ip, ..., bp.slot.<slot>.hostname/ip): the answer is
-     synthesised from catalog/topologies.yaml. The topology is read from `bp.topology` when present,
-     otherwise inferred from the set of slot keys (single when there are none).
+     synthesised from catalog/topologies.yaml. Topology and slot come from the single hidden property
+     `bp.option.<topology>.<slot>` = "1" (D-31); without it they are inferred from the set of slot keys
+     (single / aio when there are none). The site name is `bp.site_name` (D-30), else the lowercased
+     public_hostname (old OVF).
 
 The passphrase is returned in OvfResult but never shown by repr() and never written anywhere here.
 """
@@ -41,8 +43,6 @@ GUESTINFO_FIXED_KEYS = (
     "bp.prefix",
     "bp.gateway",
     "bp.answer_b64",
-    "bp.topology",
-    "bp.slot",
     "bp.site_name",
     "bp.dns",
     "bp.search_domain",
@@ -58,6 +58,7 @@ GUESTINFO_FIXED_KEYS = (
     "bp.opt.monit",
     "bp.opt.snmp_source",
 )
+_OPTION_KEY = re.compile(r"^bp\.option\.([^.]+)\.([^.]+)$")
 _SLOT_KEY = re.compile(r"^bp\.slot\.([^.]+)\.(hostname|ip)$")
 _WIZARD_REQUIRED = (
     "bp.hostname",
@@ -169,16 +170,26 @@ def _components_for_slot(slot: dict, catalog: Catalog) -> Any:
     return names
 
 
+def selected_option(props: dict, catalog: Catalog) -> tuple[str, str] | None:
+    """(topology, slot) when exactly one `bp.option.<topology>.<slot>` property is "1"; else None (D-31)."""
+    found = [m.groups() for k, v in props.items() if (m := _OPTION_KEY.match(k)) and v.strip() == "1"]
+    if len(found) != 1:
+        return None
+    topology, slot = found[0]
+    topo = catalog.topologies.get(topology)
+    if topo is None or slot not in (topo.get("slots") or {}):
+        raise BpError(
+            EXIT_VALIDATION,
+            f"bp.option.{topology}.{slot} 배포 옵션을 알 수 없습니다.",
+            "OVF 이미지와 배포 도구의 catalog 버전이 같은지 확인하세요.",
+        )
+    return topology, slot
+
+
 def _infer_topology(props: dict, slot_names: set[str], catalog: Catalog) -> str:
-    explicit = props.get("bp.topology")
-    if explicit:
-        if explicit not in catalog.topologies or explicit == "custom":
-            raise BpError(
-                EXIT_VALIDATION,
-                f"bp.topology '{explicit}'을(를) 알 수 없습니다.",
-                "배포 옵션의 토폴로지 이름(single, ha6-lab, ha10-min)을 확인하세요.",
-            )
-        return explicit
+    option = selected_option(props, catalog)
+    if option:
+        return option[0]
     if not slot_names:
         return "single"
     for name, topo in catalog.topologies.items():
@@ -235,14 +246,9 @@ def _synthesize_answer(props: dict, catalog: Catalog) -> tuple[dict, str, str | 
     hosts: list[dict] = []
 
     if topo["mode"] == "single":
-        slot_used = props.get("bp.slot") or "aio"
-        slot = topo["slots"].get(slot_used)
-        if slot is None:
-            raise BpError(
-                EXIT_VALIDATION,
-                f"bp.slot '{slot_used}'을(를) 알 수 없습니다.",
-                "single / aio 또는 aio-full을 고르세요.",
-            )
+        option = selected_option(props, catalog)
+        slot_used = option[1] if option else "aio"
+        slot = topo["slots"][slot_used]
         hosts.append(
             {
                 "name": props["bp.hostname"],

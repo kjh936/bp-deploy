@@ -26,14 +26,14 @@ def _expected(name: str) -> dict:
     return yaml.safe_load((OVF_DIR / f"{name}.answer.yaml").read_text(encoding="utf-8"))
 
 
-@pytest.mark.parametrize("name", ["ha6-lab-db1", "single-aio"])
+@pytest.mark.parametrize("name", ["ha6-lab-db1", "single-aio-full", "legacy-single"])
 def test_ovfenv_to_expected_answer(name: str) -> None:
     result = ovf.convert_ovf_env(_xml(name), CATALOG)
     assert result.answer == _expected(name)
     assert result.wizard is True
 
 
-@pytest.mark.parametrize("name", ["ha6-lab-db1", "single-aio"])
+@pytest.mark.parametrize("name", ["ha6-lab-db1", "single-aio-full", "legacy-single"])
 def test_converted_answer_is_valid(name: str) -> None:
     result = ovf.convert_ovf_env(_xml(name), CATALOG)
     assert validate_answer(result.answer, None, CATALOG, node_name=result.node["node_name"]) == []
@@ -57,7 +57,9 @@ def test_node_identity_and_topology() -> None:
         "prefix": 24,
         "gateway": "10.0.6.1",
     }
-    assert ovf.convert_ovf_env(_xml("single-aio"), CATALOG).topology == "single"
+    full = ovf.convert_ovf_env(_xml("single-aio-full"), CATALOG)
+    assert (full.topology, full.slot) == ("single", "aio-full")
+    assert ovf.convert_ovf_env(_xml("legacy-single"), CATALOG).slot == "aio"
 
 
 def test_passphrase_is_returned_but_hidden_from_repr() -> None:
@@ -117,11 +119,11 @@ def test_errors() -> None:
     with pytest.raises(BpError) as missing_slot:
         ovf.convert_properties(props, CATALOG)
     assert missing_slot.value.code == EXIT_NO_INPUT and "bp.slot.db2.ip" in missing_slot.value.message
-    del props["bp.slot.db2.hostname"]
+    del props["bp.slot.db2.hostname"], props["bp.option.ha6-lab.db1"]
     with pytest.raises(BpError) as unknown_topology:
         ovf.convert_properties(props, CATALOG)
     assert unknown_topology.value.code == EXIT_VALIDATION  # slot set no longer matches any topology
-    props = ovf.parse_ovf_env(_xml("single-aio"))
+    props = ovf.parse_ovf_env(_xml("legacy-single"))
     del props["bp.ntp"]
     with pytest.raises(BpError) as missing:
         ovf.convert_properties(props, CATALOG)
@@ -133,8 +135,60 @@ def test_errors() -> None:
 
 
 def test_options_from_wizard_category_5() -> None:
-    props = ovf.parse_ovf_env(_xml("single-aio"))
-    props.update({"bp.opt.mongo_auth": "true", "bp.opt.snmp_source": "10.0.0.0/24", "bp.slot": "aio-full"})
+    props = ovf.parse_ovf_env(_xml("legacy-single"))
+    props.update({"bp.opt.mongo_auth": "true", "bp.opt.snmp_source": "10.0.0.0/24", "bp.option.single.aio-full": "1"})
     answer = ovf.convert_properties(props, CATALOG).answer
     assert answer["options"] == {"influxdb": True, "mongo_auth": True, "snmp_source": "10.0.0.0/24"}
     assert answer["hosts"][0]["roles"] == ["elastic", "elastic-sync"]
+
+
+def test_site_name_from_property_or_public_hostname() -> None:
+    assert ovf.convert_ovf_env(_xml("ha6-lab-db1"), CATALOG).answer["site"]["name"] == "acme-seoul"
+    legacy = ovf.convert_ovf_env(_xml("legacy-single"), CATALOG).answer
+    assert legacy["site"]["name"] == "cc-dev.example.com"  # public_hostname lowercased
+
+
+def test_option_property_decides_topology_and_slot() -> None:
+    props = ovf.parse_ovf_env(_xml("ha6-lab-db1"))
+    assert ovf.selected_option(props, CATALOG) == ("ha6-lab", "db1")
+    # two markers: ambiguous, fall back to the slot key set
+    props["bp.option.ha6-lab.app1"] = "1"
+    assert ovf.selected_option(props, CATALOG) is None
+    assert ovf.convert_properties(props, CATALOG).topology == "ha6-lab"
+    # a marker with value 0 is ignored; bp.topology / bp.slot are no longer read
+    single = ovf.parse_ovf_env(_xml("legacy-single"))
+    single.update({"bp.option.single.aio-full": "0", "bp.slot": "aio-full", "bp.topology": "ha6-lab"})
+    result = ovf.convert_properties(single, CATALOG)
+    assert (result.topology, result.slot) == ("single", "aio")
+    single["bp.option.single.nope"] = "1"
+    with pytest.raises(BpError) as bad:
+        ovf.convert_properties(single, CATALOG)
+    assert bad.value.code == EXIT_VALIDATION
+
+
+def test_aio_full_marker_gives_elastic_and_influxdb() -> None:
+    answer = ovf.convert_ovf_env(_xml("single-aio-full"), CATALOG).answer
+    assert answer["hosts"][0]["roles"] == ["elastic", "elastic-sync"]
+    assert answer["options"] == {"influxdb": True}
+
+
+def test_rendered_ovf_declares_exactly_the_keys_ovf_py_reads() -> None:
+    """Cross test with tools/render_ovf.py (image member): consumed keys == declared keys."""
+    import re
+    import sys
+
+    from tests.python.helpers import ROOT
+
+    sys.path.insert(0, str(ROOT / "tools"))
+    import render_ovf  # type: ignore[import-not-found]
+
+    from bpdeploy.inputs import guestinfo_keys
+
+    text = render_ovf.render(
+        render_ovf.load_catalog(), bp_version="5.x.y", os_release="9.6", build="b01", disk_file="d.vmdk"
+    )
+    declared = set(re.findall(r'ovf:key="([^"]+)"', text))
+    consumed = set(guestinfo_keys(CATALOG))
+    guestinfo_only = {"bp.node_name"}  # seed-less node identity for add-node, never an OVF property
+    assert declared - consumed == set(), f"declared but never read: {sorted(declared - consumed)}"
+    assert consumed - declared - guestinfo_only == set(), f"read but not declared: {sorted(consumed - declared)}"

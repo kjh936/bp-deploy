@@ -137,7 +137,7 @@ def test_example_matches_topology(topologies: dict, name: str) -> None:
     assert ac["redis"]["sentinels"] == [host(s) for s in tc["redis"]["sentinels"]]
     assert {h["name"] for h in answer["hosts"]} == {host(s) for s in topo["slots"]}
     for h in answer["hosts"]:
-        slot = topo["slots"][h["name"][len("bp-"):]]
+        slot = topo["slots"][h["name"][len("bp-") :]]
         assert h["roles"] == slot["roles"], h["name"]
 
 

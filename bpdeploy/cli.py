@@ -6,6 +6,10 @@
     main(argv)               `python3 -m bpdeploy <validate|prepare|compare-fingerprints> ...`
 
 Exit codes follow docs/contracts/exit-codes.md. Secrets and the passphrase are never printed.
+Command-line usage errors (unknown option, bad value; argparse) exit with 3 (EXIT_NO_INPUT): the required
+input (the correct arguments) is missing. Code 4 means "step failed" and 2 means "V-xx validation failed",
+neither of which fits a malformed command line. argparse exits with 2 by default, so _parse() remaps it
+(same value as the usage error of main()).
 """
 
 from __future__ import annotations
@@ -34,6 +38,16 @@ from .validate import (
     validate_node_network,
     validate_passphrase,
 )
+
+
+def _parse(parser: argparse.ArgumentParser, argv: list[str] | None) -> argparse.Namespace:
+    """parse_args with usage errors mapped to EXIT_NO_INPUT (argparse would exit 2 = validation failure)."""
+    try:
+        return parser.parse_args(argv)
+    except SystemExit as exc:
+        if exc.code in (0, None):
+            raise
+        raise SystemExit(EXIT_NO_INPUT) from None
 
 
 def _read_passphrase(spec: str) -> str:
@@ -94,7 +108,7 @@ def validate_main(argv: list[str] | None = None) -> int:
         "--catalog-dir", metavar="DIR", default=None, help="catalog/가 들어 있는 디렉터리(기본: 도구 위치)"
     )
     parser.add_argument("--json", action="store_true", help="검증 결과를 JSON으로 표준 출력에 씁니다")
-    args = parser.parse_args(argv)
+    args = _parse(parser, argv)
 
     try:
         passphrase = _read_passphrase(args.passphrase_file) if args.passphrase_file else None
@@ -166,7 +180,7 @@ def prepare_main(argv: list[str] | None = None, *, runner: Any = None, sleep: An
         "--force", action="append", default=[], metavar="STEP", help="되돌리기 어려운 단계 허용(bp_force)"
     )
     parser.add_argument("--json", action="store_true", help="검증 결과를 JSON으로 표준 출력에 씁니다")
-    args = parser.parse_args(argv)
+    args = _parse(parser, argv)
     run = runner or inputs_mod.default_runner
     kwargs: dict[str, Any] = {"sleep": sleep} if sleep is not None else {}
     try:
@@ -196,8 +210,8 @@ def prepare_main(argv: list[str] | None = None, *, runner: Any = None, sleep: An
             passphrase_mode=bool(collected.passphrase),
         )
         if collected.passphrase:
-            confirm = collected.passphrase_confirm if collected.passphrase_confirm is not None else collected.passphrase
-            findings += validate_passphrase(collected.passphrase, confirm)
+            # a missing confirmation is never replaced by the passphrase: V-24 ERROR on every path
+            findings += validate_passphrase(collected.passphrase, collected.passphrase_confirm)
         if collected.wizard:
             findings += validate_node_identity(collected.ovf_node, answer)
         else:
@@ -259,7 +273,7 @@ def fingerprints_main(argv: list[str] | None = None) -> int:
     """Compare per-node site fingerprints (V-23). Input: JSON {"node": "fingerprint", ...}."""
     parser = argparse.ArgumentParser(prog="bp-compare-fingerprints")
     parser.add_argument("file", help="JSON 파일('-'는 표준 입력)")
-    args = parser.parse_args(argv)
+    args = _parse(parser, argv)
     try:
         text = sys.stdin.read() if args.file == "-" else open(args.file, encoding="utf-8").read()
         data = json.loads(text)

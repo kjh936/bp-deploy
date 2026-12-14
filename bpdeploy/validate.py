@@ -25,6 +25,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from .derive import empty_secrets
 from .model import (
     PRESET_PREFIX,
     SUPPORTED_SCHEMA_VERSIONS,
@@ -817,13 +818,18 @@ def _secrets_rules(ctx: _Ctx, answer: dict, model: Any, cat: Catalog, secrets: A
                 f"`{section}.{key}` 값이 비어 있습니다.{extra}",
                 "비밀 파일에 값을 채우거나 사이트 암호문구(bp.site_passphrase)를 사용하세요.",
             )
-        elif not isinstance(v, str):
-            ctx.error(
-                "V-17",
-                f"secrets.{section}.{key}",
-                f"`{section}.{key}`는 문자열이어야 합니다.",
-                "값을 따옴표로 감싸 문자열로 적으세요.",
-            )
+    # V-17: every known value must be a string (auth_enabled: bool); numbers are never coerced
+    for section, keys in empty_secrets().items():
+        for key, default in keys.items():
+            v = _get_secret(secrets, section, key)
+            want = bool if isinstance(default, bool) else str
+            if v is not None and not isinstance(v, want):
+                ctx.error(
+                    "V-17",
+                    f"secrets.{section}.{key}",
+                    f"`{section}.{key}`는 {'true/false' if want is bool else '문자열'}이어야 합니다.",
+                    "값을 따옴표로 감싸 문자열로 적으세요." if want is str else "true 또는 false로 적으세요.",
+                )
     enc = _get_secret(secrets, "users_auth", "enc_key")
     if isinstance(enc, str) and len(enc) > ENC_KEY_MAX:
         ctx.error(

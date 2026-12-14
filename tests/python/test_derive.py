@@ -168,3 +168,9 @@ def test_no_secret_in_repr_or_errors() -> None:
     with pytest.raises(ValueError) as exc:
         derive.passphrase_master_key("", SITE)
     assert PASSPHRASE not in str(exc.value)
+
+
+def test_merge_secrets_never_coerces_non_strings(master: bytes) -> None:
+    derived = derive.derive_secrets(master, SITE)
+    merged = derive.merge_secrets(derived, {"redis": {"password": 12345}})
+    assert merged["redis"]["password"] == derived["redis"]["password"]

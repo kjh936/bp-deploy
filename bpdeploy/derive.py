@@ -210,8 +210,8 @@ def merge_secrets(derived: dict, provided: dict | None) -> dict:
             if isinstance(keys[key], bool):
                 if isinstance(val, bool):
                     keys[key] = val
-            else:
-                keys[key] = val if isinstance(val, str) else str(val)
+            elif isinstance(val, str):  # non-strings are V-17 errors, never coerced
+                keys[key] = val
     return out
 
 

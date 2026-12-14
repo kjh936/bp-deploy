@@ -24,6 +24,7 @@
          <Property oe:key="bp.public_hostname" oe:value="cc-dev.example.com"/>
          <Property oe:key="bp.bp_version" oe:value="5.x.y"/>
          <Property oe:key="bp.site_name" oe:value="acme-dev"/>
+         <Property oe:key="bp.option.single.aio-full" oe:value="1"/>
          <Property oe:key="bp.site_passphrase" oe:value="correct horse battery staple"/>
          <Property oe:key="bp.site_passphrase_confirm" oe:value="correct horse battery staple"/>
    </PropertySection>
