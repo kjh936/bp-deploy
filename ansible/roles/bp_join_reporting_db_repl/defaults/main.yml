@@ -1,0 +1,7 @@
+---
+# J15 bp_join_reporting_db_repl defaults (design J15; same retry policy as J10).
+bp_join_reporting_db_repl_socket: /var/lib/mysql/mysql.sock
+bp_join_reporting_db_repl_user: root
+bp_join_reporting_db_repl_replicator: replicator
+bp_join_reporting_db_repl_lag_retries: 61
+bp_join_reporting_db_repl_lag_delay: 5

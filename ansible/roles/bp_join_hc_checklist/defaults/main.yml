@@ -1,0 +1,10 @@
+---
+# J70 bp_join_hc_checklist defaults (design J70 and "H&C 체크리스트").
+bp_join_hc_checklist_var_dir: /var/lib/bp-deploy
+bp_join_hc_checklist_state_dir: "{{ bp_join_hc_checklist_var_dir }}/state"
+bp_join_hc_checklist_file: "{{ bp_join_hc_checklist_var_dir }}/hc-checklist.md"
+# Component names whose "Mark as Disabled" line is written for hosts that do not run them (design J70).
+# TODO(BP 확인) exact Service Provider component names (docs/open-items.md OI-03)
+bp_join_hc_checklist_config_server_name: Config Server
+bp_join_hc_checklist_portal_name: Portal Web Server
+bp_join_hc_checklist_auth_option: '{"use_new_authentication": true}'

@@ -1,0 +1,4 @@
+---
+# J80 bp_join_post_verify defaults: the checks themselves live in the J10, J15 and J60 roles (import_role tasks_from).
+# Must match bp_join_mongo_rs_admin_user (J20).
+bp_join_post_verify_mongo_user: bpadmin

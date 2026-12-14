@@ -1,0 +1,89 @@
+---
+# J00-J90: cluster-join (design "cluster-join 단계"). Runs on the controller; other nodes are reached over SSH with the
+# deploy key. Tags are step IDs. bin/bp-cluster-join passes:
+#   normal run        all tags up to J70 (J70 stops with exit code 7 and waits for the operator)
+#   --confirm hc      --tags J80,J90
+#   --local (single)  --tags J40,J50,J60,J70 (plus J20 for the one-member replica set, see the report)
+#   --from <step>     the tags from that step on
+# bp_force (-e) lists steps that may do irreversible work (J10 dump and restore).
+# Plays that need nodes in parallel use `hosts: all`; everything else runs once on the controller (`bp_self`) and
+# reaches the other nodes with delegate_to.
+
+- name: J00 preflight on every node
+  hosts: all
+  gather_facts: false
+  any_errors_fatal: true
+  vars_files:
+    - "{{ bp_join_secrets_file | default('/etc/bp-deploy/ansible-secrets.yml') }}"
+  roles:
+    - { role: bp_join_preflight, tags: [J00], when: bp_mode == 'ha' }
+
+- name: J10-J30 databases and Redis, run from the controller
+  hosts: bp_self
+  gather_facts: false
+  any_errors_fatal: true
+  vars_files:
+    - "{{ bp_join_secrets_file | default('/etc/bp-deploy/ansible-secrets.yml') }}"
+  roles:
+    - { role: bp_join_config_db_repl, tags: [J10] }
+    - { role: bp_join_reporting_db_repl, tags: [J15] }
+    # single mode: J20 only starts the one-member replica set (no other member, no arbiter)
+    - { role: bp_join_mongo_rs, tags: [J20] }
+    - { role: bp_join_redis_ha, tags: [J30], when: bp_mode == 'ha' }
+
+- name: J40 Users Auth keys, common certificate and service
+  hosts: all
+  gather_facts: false
+  any_errors_fatal: true
+  vars_files:
+    - "{{ bp_join_secrets_file | default('/etc/bp-deploy/ansible-secrets.yml') }}"
+  roles:
+    - { role: bp_join_users_auth, tags: [J40] }
+
+- name: J50 start Config Servers and restart the Portal Web Servers
+  hosts: bp_self
+  gather_facts: false
+  any_errors_fatal: true
+  roles:
+    - { role: bp_join_bp_start, tags: [J50] }
+
+- name: J50 restart BP services on RTP hosts, two at a time
+  hosts: rtp:!config_servers:!web
+  gather_facts: false
+  serial: 2
+  any_errors_fatal: true
+  tasks:
+    - name: Restart the remaining BP services of the RTP host
+      ansible.builtin.import_role:
+        name: bp_join_bp_start
+        tasks_from: others.yml
+      tags: [J50]
+
+- name: J50 restart BP services on the other hosts in parallel
+  hosts: all:!rtp:!config_servers:!web
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Restart the remaining BP services of the host
+      ansible.builtin.import_role:
+        name: bp_join_bp_start
+        tasks_from: others.yml
+      tags: [J50]
+
+- name: J60 start nginx and keepalived and check the VIP and the URL
+  hosts: web
+  gather_facts: false
+  any_errors_fatal: true
+  roles:
+    - { role: bp_join_web_start, tags: [J60] }
+
+- name: J70-J90 checklist, wait for the operator, verify and record
+  hosts: bp_self
+  gather_facts: false
+  any_errors_fatal: true
+  vars_files:
+    - "{{ bp_join_secrets_file | default('/etc/bp-deploy/ansible-secrets.yml') }}"
+  roles:
+    - { role: bp_join_hc_checklist, tags: [J70] }
+    - { role: bp_join_post_verify, tags: [J80] }
+    - { role: bp_join_finalize, tags: [J90] }

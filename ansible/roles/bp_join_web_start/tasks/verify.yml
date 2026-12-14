@@ -1,0 +1,14 @@
+---
+# Also used by J80 (bp_join_post_verify) through import_role tasks_from.
+- name: Request the agent desktop page (certificate not checked, Host header = public hostname)
+  ansible.builtin.uri:
+    url: "https://{{ bp_join_web_start_target }}{{ bp_join_web_start_path }}"
+    headers:
+      Host: "{{ bp_public_hostname }}"
+    validate_certs: false
+    follow_redirects: none
+    status_code: "{{ bp_join_web_start_ok_status }}"
+    timeout: 30
+  delegate_to: localhost
+  run_once: true
+  when: not ansible_check_mode

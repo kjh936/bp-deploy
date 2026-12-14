@@ -1,0 +1,31 @@
+---
+# J40 bp_join_users_auth defaults (design J40, docs/contracts/inventory.md section 5).
+bp_join_users_auth_catalog_dir: "{{ bp_catalog_dir | default(playbook_dir ~ '/../../catalog') }}"
+bp_join_users_auth_catalog: "{{ lookup('ansible.builtin.file', bp_join_users_auth_catalog_dir ~ '/roles.yaml') | from_yaml }}"
+bp_join_users_auth_unit: "{{ bp_join_users_auth_catalog.roles['users-auth'].services[0] }}"
+bp_join_users_auth_port: "{{ bp_join_users_auth_catalog.roles['users-auth'].port }}"
+bp_join_users_auth_port_wait: "{{ bp_join_users_auth_catalog.port_wait }}"
+bp_join_users_auth_nginx_unit: "{{ bp_join_users_auth_catalog.roles.web.services[0] }}"
+bp_join_users_auth_owner: spuser
+bp_join_users_auth_group: spuser
+# TODO(BP 확인) Users Auth key directory. F60 (bp_users_auth) must write the keys to the same place; the file names
+# are the ones in catalog/roles.yaml (auth-private.pem, auth-public.pem). [추정] directory = users-auth.cfg directory.
+bp_join_users_auth_key_dir: /usr/lib/servicepattern/conf
+bp_join_users_auth_private_name: auth-private.pem
+bp_join_users_auth_public_name: auth-public.pem
+bp_join_users_auth_server_pem: /etc/servicepattern/server.pem
+# Keys made for the passphrase path are kept here on the controller (0700) so a re-run installs the same ones.
+# TODO(lead) bp-deploy purge-secrets should delete this directory too (docs/decisions.md proposal).
+bp_join_users_auth_generated_dir: /var/lib/bp-deploy/generated
+bp_join_users_auth_openssl: openssl
+bp_join_users_auth_rsa_bits: 2048
+bp_join_users_auth_cert_days: 3650
+# Keys/certificate come from the passphrase path when ansible-secrets.yml leaves them empty (inventory.md section 5).
+bp_join_users_auth_need_keys: "{{ (bp_secrets.users_auth.private_key_pem | default('')) | length == 0 }}"
+bp_join_users_auth_need_cert: "{{ (bp_secrets.tls.server_pem | default('')) | length == 0 }}"
+bp_join_users_auth_sans: >-
+  {{ (['DNS:' ~ bp_public_hostname] +
+      (bp_hosts | map(attribute='name') | map('regex_replace', '^', 'DNS:') | list) +
+      (['IP:' ~ bp_vip.address] if bp_vip is mapping else [])) | unique | join(',') }}
+# Error lines of the unit in the journal after the start (design J40: "로그에 오류 없음").
+bp_join_users_auth_journalctl: journalctl
