@@ -578,8 +578,8 @@ def cluster_join_main(argv: list[str] | None = None) -> int:
     from_step = args.from_step.upper() if args.from_step else None
     if from_step is not None and from_step not in runner_mod.JOIN_STEPS:
         return _usage_error(f"알 수 없는 단계입니다: {from_step}", "J00 ~ J90 중에서 지정하세요(예: --from J20).")
-    if sum(bool(x) for x in (args.confirm, from_step, args.local)) > 1:
-        return _usage_error("--from, --confirm, --local은 함께 쓸 수 없습니다.", "하나만 지정하세요.")
+    if args.confirm and from_step:
+        return _usage_error("--from과 --confirm은 함께 쓸 수 없습니다.", "하나만 지정하세요.")
     if args.cluster is not None and not re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?", args.cluster):
         return _usage_error(
             "--cluster 이름이 올바르지 않습니다.", "응답 파일 clusters[].name과 같은 소문자 이름을 쓰세요."
@@ -588,7 +588,15 @@ def cluster_join_main(argv: list[str] | None = None) -> int:
     if args.confirm:
         tags = list(runner_mod.JOIN_CONFIRM)
     elif args.local:
-        tags = list(runner_mod.JOIN_LOCAL)
+        # single mode: cut JOIN_LOCAL at --from (a step outside the list starts at the next local step)
+        order = runner_mod.JOIN_STEPS
+        start = order.index(from_step) if from_step else -1
+        tags = [t for t in runner_mod.JOIN_LOCAL if order.index(t) >= start]
+        if not tags:
+            return _usage_error(
+                f"--local에서는 {from_step} 뒤에 실행할 단계가 없습니다.",
+                "J80, J90은 H&C 등록 후 'bp-cluster-join --local --confirm hc'로 실행하세요.",
+            )
     elif from_step:
         order = runner_mod.JOIN_STEPS
         end = order.index("J70") + 1 if order.index(from_step) <= order.index("J70") else len(order)
@@ -621,13 +629,19 @@ def cluster_join_main(argv: list[str] | None = None) -> int:
         )
         return EXIT_LOCKED
     try:
-        if args.local:
+        if args.local and not args.confirm and not from_step:
             # D-50: do not restart BP on every reboot once J70 is waiting or J90 is done
+            # (an explicit --from is a deliberate retry and skips this guard)
             states = runner_mod.read_states(paths.state_dir)
             by_step = {s.get("step"): s.get("status") for s in states}
             if by_step.get("J90") == "done":
+                sys.stderr.write("J90까지 이미 끝나서 다시 실행하지 않습니다.\n")
                 return 0
             if by_step.get("J70") == "waiting_operator":
+                sys.stderr.write(
+                    "J70에서 H&C 등록을 기다리는 중이라 다시 실행하지 않습니다. "
+                    "등록 후 'bp-cluster-join --local --confirm hc'를 실행하세요.\n"
+                )
                 return EXIT_OPERATOR
         if args.confirm or (from_step in runner_mod.JOIN_CONFIRM):
             j70 = runner_mod.read_states(paths.state_dir)

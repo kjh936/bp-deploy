@@ -291,7 +291,8 @@ def test_cluster_join_peer_failure_6(env: dict[str, Path], monkeypatch: pytest.M
 
 
 def test_cluster_join_usage_errors(env: dict[str, Path]) -> None:
-    assert cli.cluster_join_main(["--from", "J20", "--local"]) == 3
+    assert cli.cluster_join_main(["--from", "J20", "--confirm", "hc"]) == 3
+    assert cli.cluster_join_main(["--local", "--from", "J80"]) == 3
     assert cli.cluster_join_main(["--from", "F20"]) == 3
     assert cli.cluster_join_main(["--confirm", "x"]) == 3
     (env["etc"] / "inventory.yml").unlink()
@@ -456,3 +457,34 @@ def test_cluster_join_local_done_skips_ansible(env: dict[str, Path]) -> None:
     (state / "J90.json").write_text(json.dumps({"step": "J90", "playbook": "cluster-join", "status": "done"}))
     assert cli.cluster_join_main(["--local"]) == 0
     assert not Path(os.environ["FAKE_OUT"]).exists()
+
+
+def test_cluster_join_local_from_and_confirm(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def tags() -> list[str]:
+        argv = _call(env)["argv"]
+        return argv[argv.index("--tags") + 1].split(",")
+
+    state = env["var"] / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    waiting = {"step": "J70", "playbook": "cluster-join", "status": "waiting_operator"}
+    (state / "J70.json").write_text(json.dumps(waiting))
+    # the guard prints a hint and skips ansible
+    assert cli.cluster_join_main(["--local"]) == 7
+    assert "bp-cluster-join --local --confirm hc" in capsys.readouterr().err
+    assert not Path(os.environ["FAKE_OUT"]).exists()
+    # explicit --from retries even while J70 waits; J30 is not local, so it starts at J40
+    assert cli.cluster_join_main(["--local", "--from", "J30"]) == 7  # ran; J70 still waits
+    assert tags() == ["J40", "J50", "J60", "J70"] and "-c" in _call(env)["argv"]
+    assert cli.cluster_join_main(["--local", "--from", "j60"]) == 7
+    assert tags() == ["J60", "J70"]
+    # --local --confirm hc runs J80, J90 once J70 is waiting
+    for old in (state / "J70.json", env["var"] / "report.json"):  # files of an earlier run
+        os.utime(old, (time.time() - 60, time.time() - 60))
+    assert cli.cluster_join_main(["--local", "--confirm", "hc"]) == 0
+    assert tags() == ["J80", "J90"] and "-c" in _call(env)["argv"]
+    # J90 done -> exit 0 with a notice
+    (state / "J90.json").write_text(json.dumps({"step": "J90", "playbook": "cluster-join", "status": "done"}))
+    assert cli.cluster_join_main(["--local"]) == 0
+    assert "J90" in capsys.readouterr().err
