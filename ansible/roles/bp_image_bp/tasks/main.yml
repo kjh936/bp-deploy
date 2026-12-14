@@ -134,3 +134,63 @@
     daemon_reload: true
   ignore_errors: "{{ ansible_check_mode }}"  # unit file does not exist yet in --check on a first run
   tags: [B50]
+
+- name: Read the pinned collection versions
+  ansible.builtin.slurp:
+    src: "{{ bp_image_bp_collections_dir }}/requirements.yml"
+  register: bp_image_bp_requirements
+  tags: [B50]
+
+- name: Check the bundled collection manifests
+  ansible.builtin.stat:
+    path: "{{ bp_image_bp_collections_dir }}/ansible_collections/{{ item.name | replace('.', '/') }}/MANIFEST.json"
+  loop: "{{ (bp_image_bp_requirements.content | b64decode | from_yaml).collections }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: bp_image_bp_collection_stat
+  tags: [B50]
+
+- name: Stop when a pinned collection is missing from the image
+  ansible.builtin.fail:
+    msg: |-
+      무엇이: {{ bp_image_bp_collections_dir }}/ansible_collections에 {{ item.item.name }} 컬렉션이 없습니다.
+      왜: 현장 폐쇄망에서는 컬렉션을 내려받을 수 없어 first-boot의 ansible.posix, community.* 모듈이 동작하지 않습니다.
+      다음 할 일: 빌드 PC에서 tools/bundle-collections.sh download/install(또는 git)과 verify를 실행한 뒤 이미지를 다시 빌드하세요.
+  loop: "{{ bp_image_bp_collection_stat.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when: not item.stat.exists
+  tags: [B50]
+
+- name: Read the bundled collection manifests
+  ansible.builtin.slurp:
+    src: "{{ item.stat.path }}"
+  loop: "{{ bp_image_bp_collection_stat.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  register: bp_image_bp_collection_manifest
+  tags: [B50]
+
+- name: Stop when a bundled collection version differs from the pin
+  ansible.builtin.fail:
+    msg: |-
+      무엇이: {{ item.item.item.name }} 컬렉션 버전이 고정 버전 {{ item.item.item.version }}과 다릅니다.
+      왜: 개발·시험한 버전과 다른 컬렉션은 ansible-core 2.14에서 동작을 보장할 수 없습니다.
+      다음 할 일: tools/bundle-collections.sh verify로 번들을 확인하고 requirements.yml과 같은 버전으로 다시 묶어 빌드하세요.
+  loop: "{{ bp_image_bp_collection_manifest.results }}"
+  loop_control:
+    label: "{{ item.item.item.name }}"
+  when: (item.content | b64decode | from_json).collection_info.version != item.item.item.version
+  tags: [B50]
+
+- name: Check playbook syntax inside the image
+  ansible.builtin.command: "ansible-playbook --syntax-check {{ bp_image_bp_tool_dir }}/ansible/playbooks/{{ item }}"
+  environment:
+    ANSIBLE_CONFIG: "{{ bp_image_bp_tool_dir }}/ansible/ansible.cfg"
+    ANSIBLE_LOG_PATH: /dev/null
+  loop: "{{ bp_image_bp_syntax_playbooks }}"
+  register: bp_image_bp_syntax
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+  tags: [B50]
