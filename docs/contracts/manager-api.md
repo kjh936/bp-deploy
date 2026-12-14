@@ -92,6 +92,7 @@
 {
   "schema_version": 1,
   "name": "acme-seoul",
+  "site_name": "acme-seoul",
   "path": "C:\\Users\\me\\bp\\acme-seoul.bpproj",
   "hypervisors": [{"id": "kvm-01", "kind": "kvm", "address": "10.0.0.5", "port": 22, "username": "deploy", "trusted_fingerprint": "SHA256:..."}],
   "image": {"id": "img-...", "path": "D:\\images\\bp-5.x.y-ol9.6-b03.qcow2"},

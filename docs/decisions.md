@@ -35,3 +35,7 @@
 - D-31 2026-12-14 [1단계 lead, qa MED] 고른 배포 옵션을 VM에 넘기려고 배포 옵션마다 숨김 속성 `bp.option.<topology>.<slot>`(값 "1", `userConfigurable="false"`, `ovf:configuration`=그 옵션)을 선언하고 `ovf.py`가 이것으로 토폴로지·슬롯을 정함 [추정: vCenter가 고른 configuration의 속성만 ovfEnv에 넣는지 T-12로 확인, OI-33]. 없으면 슬롯 키 집합으로 추정. `aio-full`이 `aio`로 바뀌던 문제 해결.
 - D-32 2026-12-14 [1단계 lead, qa MED] `single` 모드 호스트는 `rtp`, `screen` 그룹에 항상 들어감 — 설계서 "개발기 1대 올인원"(모든 인프라 역할 + all). 방화벽이 RTP·화면 녹화 포트를 열게 함(T-06).
 - D-33 2026-12-14 [1단계 lead, qa MED] 하이퍼바이저 `test`는 지문 신뢰 전에는 인증 없이 지문만 읽음 — 확인하지 않은 상대에게 비밀번호를 보내지 않기 위함(설계서 보안 규칙).
+- D-34 2026-12-14 [1단계 manager] Project에 `site_name`(소문자 RFC1123) 필드를 둠 — 응답 파일 `site.name`이자 OVF `bp.site_name` 값(D-30). 옛 파일은 프로젝트 이름 소문자로 채움.
+- D-35 2026-12-14 [1단계 image] `bp-image-build`·`bp-image-seal`은 `/var/lib/bp-deploy/state/F90.json` 또는 `/etc/bp-deploy/answer.yaml`이 있으면 `--force` 없이 종료 코드 8로 멈추고, `/usr/local/sbin` 링크를 만들지 않음(`/opt/bp-deploy/bin/` 경로로 실행) — 배포된 VM에서 봉인이 DB 데이터를 지우는 사고 방지.
+- D-36 2026-12-14 [1단계 image] Packer는 git이 추적하는 `bin bpdeploy ansible catalog systemd tools packaging`만 묶어 `/opt/bp-deploy`에 풀고, 봉인에서 빌드 전용 파일(`/root/build.yaml`, `/root/ks-post.log`, 업로드 tar)을 지움 — 저장소 전체·로컬 비밀 파일이 이미지에 남지 않게.
+- D-37 2026-12-14 [1단계 input] `bpdeploy` 명령줄 인자 오류는 종료 코드 3 — exit-codes.md에서 2는 V-xx 검증 실패, 4는 단계 실패라 맞지 않음.
