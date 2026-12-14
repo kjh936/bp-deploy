@@ -19,3 +19,6 @@ images/
 *.iso
 *.bpproj
 deploy-ledger.json
+
+# offline collection bundle is built by tools/bundle-collections.sh, not committed (D-51)
+ansible/collections/ansible_collections/
