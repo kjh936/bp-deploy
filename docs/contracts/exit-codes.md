@@ -15,11 +15,11 @@
 | 4 | `EXIT_STEP_FAILED` | 단계 실행 실패 | Ansible(기본값), 그 밖의 예상하지 못한 Python 예외 |
 | 5 | `EXIT_LOCKED` | 다른 실행이 잠금(`/run/bp-deploy.lock`)을 잡고 있음 | 진입점 |
 | 6 | `EXIT_PEER` | 다른 노드 대기 시간 초과 또는 사이트 지문 불일치(V-23) | Ansible J00, Python(지문 비교를 Python에서 할 때) |
-| 7 | `EXIT_OPERATOR` | 운영자 확인 필요(J70에서 멈춤). **오류 아님** | Ansible J70 |
-| 8 | `EXIT_NEED_FORCE` | 되돌리기 어려운 단계(J10 덤프·복원, F80 dbCreate.sh)를 `--force <step>` 없이 실행하려 함 | Ansible J10, F80 |
+| 7 | `EXIT_OPERATOR` | 운영자 확인 필요(J70에서 멈춤, 이미지 빌드 B20 뒤 재부팅 필요 D-20). **오류 아님** | Ansible J70, `bp-image-build` |
+| 8 | `EXIT_NEED_FORCE` | 되돌리기 어려운 단계(J10 덤프·복원, F80 dbCreate.sh)를 `--force <step>` 없이 실행하려 함. 배포된 VM에서 이미지 도구 B70·B80 실행(D-35) | Ansible J10, F80, `bp-image-build`·`bp-image-seal` |
 
 - 1은 쓰지 않습니다. 진입점에서 처리하지 못한 예외도 4로 바꾸고 로그에 traceback을 남깁니다(비밀값 가림).
-- 설계서 Python/Ansible 경계 표: Python은 2, 3, 6, Ansible은 4, 5, 7, 8. 잠금(5)은 진입점(Python)이 먼저 잡으므로 실제로는 Python에서 냅니다.
+- 설계서 Python/Ansible 경계 표: Python은 2, 3, 6, Ansible은 4, 5, 7, 8. 예외: 이미지 도구(Python 진입점)는 7(재부팅 필요)과 8(배포된 VM 보호)을 직접 냅니다. 잠금(5)은 진입점(Python)이 먼저 잡으므로 실제로는 Python에서 냅니다.
 - 배포 관리자는 VM의 종료 코드를 `report.json`의 `exit_code`로 읽어 화면에 "다음 할 일"을 보여 줍니다.
 
 ## 2. Python: `BpError`

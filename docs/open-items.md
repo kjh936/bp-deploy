@@ -46,7 +46,7 @@
 
 - [ ] OI-26 BP systemd 유닛 이름과 Users Auth RPM 이름. B70은 BP RPM 파일 목록의 유닛과 catalog `bp_autostart_controlled`를 disable (`bp_image_services_extra`로 추가 가능)
 - [ ] OI-27 VRRP `virtual_router_id` 기본값 51 (`catalog/roles.yaml` `roles.vrrp.default_virtual_router_id`), 고객망에서 겹치지 않는지
-- [ ] OI-28 OVF 속성에 사이트명·토폴로지·슬롯 키가 없음 — `public_hostname`을 사이트명으로, 슬롯 키 집합으로 토폴로지 추정 (D-17). 설계서에 키를 추가할지 결정
+- [ ] OI-28 설계서 OVF 속성 표에 `bp.site_name`(D-30)과 숨김 속성 `bp.option.<topology>.<slot>`(D-31)을 추가할지 설계서 담당자 확인. 지금은 구현에만 있음
 - [ ] OI-29 노드 이름 속성 `bp.node_name`(OVF 속성 표) vs `bp.hostname`(템플릿 사용자 지정 표) 통일 (D-25)
 - [ ] OI-30 서드파티 저장소 baseurl·패키지 이름, 봉인 때 되돌릴 BP 설정 파일 목록 (`bp_image_thirdparty`, `bp_image_seal` defaults, [추정])
 - [ ] OI-31 `Property`의 `ovf:configuration`(공백 구분)을 vCenter가 지키는지, `ValueMap`(시간대), `MinLen`, `uint8` 범위 표시 (T-12)

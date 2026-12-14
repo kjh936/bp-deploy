@@ -39,3 +39,4 @@
 - D-35 2026-12-14 [1단계 image] `bp-image-build`·`bp-image-seal`은 `/var/lib/bp-deploy/state/F90.json` 또는 `/etc/bp-deploy/answer.yaml`이 있으면 `--force` 없이 종료 코드 8로 멈추고, `/usr/local/sbin` 링크를 만들지 않음(`/opt/bp-deploy/bin/` 경로로 실행) — 배포된 VM에서 봉인이 DB 데이터를 지우는 사고 방지.
 - D-36 2026-12-14 [1단계 image] Packer는 git이 추적하는 `bin bpdeploy ansible catalog systemd tools packaging`만 묶어 `/opt/bp-deploy`에 풀고, 봉인에서 빌드 전용 파일(`/root/build.yaml`, `/root/ks-post.log`, 업로드 tar)을 지움 — 저장소 전체·로컬 비밀 파일이 이미지에 남지 않게.
 - D-37 2026-12-14 [1단계 input] `bpdeploy` 명령줄 인자 오류는 종료 코드 3 — exit-codes.md에서 2는 V-xx 검증 실패, 4는 단계 실패라 맞지 않음.
+- D-38 2026-12-14 [1단계 input, qa 2차] `site.name`은 소문자 RFC1123 레이블만 허용(V-01 ERROR, 배포 관리자와 같은 정규식). OVF에 `bp.site_name`이 없으면 `public_hostname`의 첫 레이블을 씀(점이 들어간 전체 이름은 규칙 위반). `bp.option.*` 표시가 여러 개면 ha는 WARN(슬롯 키로 추정), single은 ERROR(aio와 aio-full 구분 불가).
