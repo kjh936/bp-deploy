@@ -12,4 +12,5 @@ bp_storage_owners:
 # Only whole disks with these names are candidates for the automatic data disk.
 bp_storage_disk_pattern: '^(sd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme[0-9]+n[0-9]+)$'
 # Never auto-select or format disks inside a container: /sys/block lists the host disks (molecule safety).
-bp_storage_in_container: "{{ (ansible_facts.virtualization_type | default('')) in ['docker', 'podman', 'container', 'lxc'] }}"
+# Without facts this fails closed (treated as a container).
+bp_storage_in_container: "{{ (ansible_facts.virtualization_type | default('container')) in ['docker', 'podman', 'container', 'lxc'] }}"
