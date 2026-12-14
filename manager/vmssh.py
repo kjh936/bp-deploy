@@ -48,13 +48,42 @@ def read_status(conn: SshConn) -> dict[str, Any] | None:
     return parse_status(r.out) if r.out.strip() else None
 
 
+def in_firstboot(status: dict[str, Any]) -> bool:
+    """bp-status phase. Anything but "firstboot" (cluster-join, add-node, validate) means first-boot is over."""
+    return status.get("phase", "firstboot") == "firstboot"
+
+
 def stage_of(status: dict[str, Any]) -> str:
+    """Screen-10 stage. Only the first-boot phase decides it; the join phase is shown apart (join_of)."""
+    if not in_firstboot(status):
+        return "done"
     return {"done": "done", "failed": "failed"}.get(status["overall"], "firstboot")
+
+
+def join_of(status: dict[str, Any]) -> dict[str, Any] | None:
+    """Join-phase state (running/failed/waiting_operator/done and the step) from bp-status, or None in first-boot."""
+    if in_firstboot(status):
+        return None
+    report = status.get("report") if isinstance(status.get("report"), dict) else {}
+    err = report.get("error") if isinstance(report.get("error"), dict) else {}
+    return {
+        "phase": status.get("phase"),
+        "state": status["overall"],
+        "step": report.get("failed_step") or status.get("current_step") or "",
+        "exit_code": err.get("exit_code", status.get("exit_code")),
+        "message": err.get("message") or "",
+        "hint": err.get("hint") or report.get("next_action") or "",
+    }
+
+
+def join_waiting_hc(status: dict[str, Any]) -> bool:
+    """J70 is waiting for the person to register H&C."""
+    return status.get("phase") == "cluster-join" and status["overall"] == "waiting_operator"
 
 
 def error_of(status: dict[str, Any]) -> dict[str, Any] | None:
     """VmStatus.error from the report of a failed first-boot."""
-    if status["overall"] != "failed":
+    if status["overall"] != "failed" or not in_firstboot(status):
         return None
     report = status.get("report") if isinstance(status.get("report"), dict) else {}
     err = report.get("error") if isinstance(report.get("error"), dict) else {}

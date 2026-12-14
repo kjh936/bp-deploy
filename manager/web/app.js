@@ -193,6 +193,7 @@ const screens = [
   },
   async function deployScreen(root) {
     const STAGE = { pending: "대기", disk: "디스크 생성", power_on: "전원 켬", firstboot: "first-boot 진행", done: "완료", failed: "실패" };
+    const JOIN = { running: "진행 중", failed: "실패", waiting_operator: "H&C 등록 대기", done: "완료", not_started: "대기" };
     const BASE = { pending: 0, disk: 15, power_on: 30, firstboot: 30, done: 100, failed: 0 };
     const warn = h("div"), jobBox = h("div"), table = h("div"), logBox = h("pre", { class: "log" });
     root.append(warn, jobBox, table, h("h3", {}, "작업 로그"), logBox);
@@ -220,7 +221,9 @@ const screens = [
           const pct = v.stage === "firstboot" && steps.length ? 30 + Math.round(65 * steps.filter((x) => x === "done" || x === "skipped").length / steps.length) : BASE[v.stage];
           return h("div", { class: "card" },
             h("strong", {}, `${v.hostname || v.slot} (${v.slot})`), ` : ${STAGE[v.stage] || v.stage}`,
-            v.firstboot && v.firstboot.current_step ? ` - 단계 ${v.firstboot.current_step}` : "",
+            v.join ? "" : (v.firstboot && v.firstboot.current_step ? ` - 단계 ${v.firstboot.current_step}` : ""),
+            v.join ? ` - 클러스터 구성 ${JOIN[v.join.state] || v.join.state} ${v.join.step || ""}` : "",
+            v.join && v.join.state === "failed" ? h("p", { class: "msg-error" }, `${v.join.message || "클러스터 구성 단계가 실패했습니다."} ${v.join.hint || ""}`) : "",
             h("div", { class: "bar" }, h("div", { style: `width:${pct}%` })),
             v.error ? h("p", { class: "msg-error" }, `${v.error.step ? v.error.step + ": " : ""}${v.error.message} → ${v.error.hint}`) : "");
         }));

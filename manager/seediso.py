@@ -14,8 +14,8 @@ import yaml
 
 VOLUME_LABEL = "cidata"
 USER_DATA = "#cloud-config\n"
-# TODO(lead): bpdeploy/inputs.py does not read a passphrase from the seed ISO yet (only OVF bp.site_passphrase).
-# The manager writes it to this file until the input tool reads it (see report, "리드 요청").
+# D-43: bpdeploy/inputs.py reads this file like OVF bp.site_passphrase; the seed ISO is detached and deleted
+# after cluster-join (design "현장 실행 순서" 6).
 PASSPHRASE_FILE = "site-passphrase"
 
 

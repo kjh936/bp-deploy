@@ -48,6 +48,8 @@ class AppState:
         self._master: tuple[str, str, bytes] | None = None  # (site name, passphrase, key); memory only
         self.seen_fingerprints: dict[str, str] = {}  # hypervisor id -> last fingerprint from test
         self.vm_connect: VmConnect = vm_connect or default_vm_connect
+        self.join_poll_interval = 5.0  # single: seconds between bp-status reads while watching the join
+        self.join_watch_timeout = 7200.0
         self.status_ttl = 2.0  # seconds a VM status stays cached (the screen polls every 2 s)
         self.deploy_runtime: dict[str, dict[str, Any]] = {}  # slot -> {"stage", "error"} of this run
         self.status_cache: dict[str, tuple[float, dict[str, Any]]] = {}

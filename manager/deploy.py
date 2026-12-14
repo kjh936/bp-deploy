@@ -24,7 +24,7 @@ from .jobs import Job, JobContext
 from .ledger import Ledger
 from .project import Project, Server
 from .state import AppState
-from .vmssh import deploy_key_pem, error_of, failure, read_status, stage_of
+from .vmssh import deploy_key_pem, error_of, failure, join_of, join_waiting_hc, read_status, stage_of
 
 STAGES = ("pending", "disk", "power_on", "firstboot", "done", "failed")
 STEP_RE = re.compile(r"^J\d{2}$")
@@ -246,7 +246,7 @@ class DeployService:
     def _vm_status(
         self, slot: str, host: str, srv: Server | None, resources: list[dict[str, Any]], hv_stage: str | None, key: str | None
     ) -> dict[str, Any]:
-        out: dict[str, Any] = {"slot": slot, "hostname": host, "stage": "pending", "firstboot": None, "error": None}
+        out: dict[str, Any] = {"slot": slot, "hostname": host, "stage": "pending", "firstboot": None, "error": None, "join": None}
         rt = self.state.deploy_runtime.get(slot)
         mine = [r for r in resources if r.get("slot") == slot]
         if rt and rt["stage"] == "failed":
@@ -261,7 +261,7 @@ class DeployService:
         if out["stage"] in ("power_on", "firstboot") and key is not None and srv is not None and srv.ip:
             status = self._read_vm_status(srv.ip, key)
             if status is not None:
-                out.update(stage=stage_of(status), firstboot=status, error=error_of(status))
+                out.update(stage=stage_of(status), firstboot=status, error=error_of(status), join=join_of(status))
         return out
 
     def _read_vm_status(self, ip: str, key: str) -> dict[str, Any] | None:
@@ -315,41 +315,89 @@ class DeployService:
                 "모든 VM이 [완료]가 된 뒤 다시 누르세요.",
             )  # fmt: skip
         argv = ["bp-cluster-join"]
-        if project.topology == "single":
-            argv.append("--local")
+        single = project.topology == "single"
+        if single:
+            argv.append("--local")  # D-50: safe to repeat, it ends with 7 when J70 already waits
         if from_step:
             argv += ["--from", from_step]
-
-        def run(ctx: JobContext) -> dict[str, Any]:
-            rc = self._controller_run(ctx, argv)
-            if rc == 0:
-                return {"exit_code": 0}
-            if rc == 7:  # J70 stopped for the person: not an error
-                ctx.log("H&C 등록을 기다립니다. Service Provider에서 등록한 뒤 12단계에서 [등록 완료]를 누르세요.")
-                ctx.set_state("waiting_operator")
-                return {"exit_code": 7}
-            raise failure(rc)
-
-        job = self.state.jobs.submit("cluster_join", run)
+        if single and not from_step and not self._join_failed():
+            # bp-cluster-join-local.service runs the join by itself after F90: only watch bp-status (D-42)
+            job = self.state.jobs.submit("cluster_join", self._watch_local_join)
+        else:
+            job = self.state.jobs.submit("cluster_join", lambda ctx: self._run_join(ctx, argv))
         ledger.set_cluster_join_started()  # from now on "전체 정리" is blocked
         return job
 
+    def _run_join(self, ctx: JobContext, argv: list[str]) -> dict[str, Any]:
+        rc = self._controller_run(ctx, argv)
+        if rc == 0:
+            return {"exit_code": 0}
+        if rc == 7:  # J70 stopped for the person: not an error
+            ctx.log("H&C 등록을 기다립니다. Service Provider에서 등록한 뒤 12단계에서 [등록 완료]를 누르세요.")
+            ctx.set_state("waiting_operator")
+            return {"exit_code": 7}
+        raise failure(rc)
+
+    def _controller_status(self) -> dict[str, Any] | None:
+        return self._read_vm_status(self.controller().ip, self._need_key())
+
+    def _join_failed(self) -> bool:
+        status = self._controller_status()
+        return bool(status and status.get("phase") == "cluster-join" and status["overall"] == "failed")
+
+    def _watch_local_join(self, ctx: JobContext) -> dict[str, Any]:
+        """single: follow the join that bp-cluster-join-local.service runs, through bp-status polling."""
+        deadline = time.monotonic() + self.state.join_watch_timeout
+        last = ""
+        while not ctx.cancelled and time.monotonic() < deadline:
+            status = self._controller_status()
+            if status is not None and status.get("phase") != "firstboot":
+                line = f"클러스터 구성: {status['overall']} {status.get('current_step') or ''}".strip()
+                if line != last:
+                    ctx.log(line)
+                    last = line
+                if status["overall"] == "done":
+                    return {"exit_code": 0}
+                if status["overall"] == "waiting_operator":
+                    ctx.log("H&C 등록을 기다립니다. Service Provider에서 등록한 뒤 12단계에서 [등록 완료]를 누르세요.")
+                    ctx.set_state("waiting_operator")
+                    return {"exit_code": 7}
+                if status["overall"] == "failed":
+                    code = (join_of(status) or {}).get("exit_code")
+                    raise failure(code if isinstance(code, int) else 4)
+            time.sleep(self.state.join_poll_interval)
+        if ctx.cancelled:
+            return {"exit_code": None}
+        raise ManagerError(
+            504, "join_watch_timeout", "클러스터 구성이 시작되지 않았거나 끝나지 않았습니다.",
+            "VM에서 'systemctl status bp-cluster-join-local'을 확인하고 [이어서 하기]를 누르세요.",
+        )  # fmt: skip
+
     def hc_confirm(self) -> Job:
+        self._need_key()
         waiting = [j for j in self.state.jobs.list() if j.kind == "cluster_join" and j.state == "waiting_operator"]
-        if not waiting:
-            raise ManagerError(
-                409, "not_waiting", "H&C 등록을 기다리는 클러스터 구성 작업이 없습니다.", "11단계에서 클러스터 구성을 먼저 실행하세요."
-            )
-        target = waiting[-1]
+        if waiting:
+            target: Job | None = waiting[-1]
+        else:
+            # no job (single: the join ran from systemd, or the manager restarted): trust bp-status instead
+            status = self._controller_status()
+            if status is None or not join_waiting_hc(status):
+                raise ManagerError(
+                    409, "not_waiting", "H&C 등록을 기다리는 클러스터 구성 작업이 없습니다.", "11단계에서 클러스터 구성을 먼저 실행하세요."
+                )  # fmt: skip
+            target = None
 
         def run(ctx: JobContext) -> dict[str, Any]:
             rc = self._controller_run(ctx, ["bp-cluster-join", "--confirm", "hc"])
             if rc != 0:
                 raise failure(rc)
-            self.state.jobs.resolve(target.id, "succeeded")
+            if target is not None:
+                self.state.jobs.resolve(target.id, "succeeded")
             return {"exit_code": 0}
 
-        return self.state.jobs.submit("hc_confirm", run)
+        job = self.state.jobs.submit("hc_confirm", run)
+        self.ledger().set_cluster_join_started()
+        return job
 
     # ---- cleanup preview (nothing is deleted here) ----------------------------------------------------------------
     def cleanup_preview(self, mode: str, slot: str | None) -> dict[str, Any]:

@@ -147,13 +147,16 @@ class FakeVm:
         self.up = False  # SSH answers
         self.status: dict | None = None  # bp-status --json content (None = bp-status prints nothing yet)
         self.join_rc = 0
+        self.status_seq: list[dict] = []  # successive bp-status answers; the last one stays
         self.join_lines = ["J00 preflight", "J10 db-replication"]
         self.calls: list[list[str]] = []
 
 
-def status_json(overall: str, current: str = "F45", error: dict | None = None, failed_step: str | None = None) -> dict:
+def status_json(
+    overall: str, current: str = "F45", error: dict | None = None, failed_step: str | None = None, phase: str = "firstboot"
+) -> dict:
     return {
-        "schema_version": 1, "node_name": "bp-x", "site_fingerprint": "3fa91c0d", "phase": "firstboot",
+        "schema_version": 1, "node_name": "bp-x", "site_fingerprint": "3fa91c0d", "phase": phase,
         "overall": overall, "current_step": current, "steps": {"F00": "done", "F45": "running"}, "exit_code": None,
         "report": {"error": error, "failed_step": failed_step} if error else None,
     }  # fmt: skip
@@ -167,6 +170,8 @@ class FakeVmConn(SshConn):
     def run(self, argv, input=None, timeout=600.0) -> RunResult:  # noqa: ANN001, A002
         self.vm.calls.append(list(argv))
         assert list(argv) == ["bp-status", "--json"]
+        if self.vm.status_seq:
+            self.vm.status = self.vm.status_seq.pop(0) if len(self.vm.status_seq) > 1 else self.vm.status_seq[0]
         return RunResult(0, json.dumps(self.vm.status) if self.vm.status else "", "")
 
     def stream(self, argv, on_line, should_stop=None) -> int:  # noqa: ANN001

@@ -310,8 +310,78 @@ def test_single_topology_uses_local_join(client, app, vms, ready):
     deploy(client, app)
     vm = vms.setdefault("10.0.6.50", FakeVm())
     vm.up, vm.status = True, status_json("done", "F90")
+    vm.status_seq = [
+        status_json("done", "F90"), status_json("running", "J20", phase="cluster-join"),
+        status_json("waiting_operator", "J70", phase="cluster-join"),
+    ]  # fmt: skip
+    app.state.bp.join_poll_interval = 0
+    job = wait_job(app, client.post("/api/cluster-join", json={}))
+    assert job["state"] == "waiting_operator" and job["result"] == {"exit_code": 7}
+    assert not any(c[0] == "bp-cluster-join" for c in vm.calls)  # watched, never started over SSH
+    assert ledger(client)["cluster_join_started"] is True
+
+
+def _single(client, app, vms):
+    client.put("/api/project/topology", json={"topology": "single", "single_slot": "aio"})
+    s = client.get("/api/project").json()["servers"][0]
+    s.update(hypervisor_id="kvm-01", hostname="bp-aio", ip="10.0.6.50", placement={"pool": "default", "network": "br0"})
+    client.put("/api/project/servers", json=[s])
+    deploy(client, app)
+    vm = vms.setdefault("10.0.6.50", FakeVm())
+    vm.up = True
+    app.state.bp.join_poll_interval = 0
+    return vm
+
+
+def test_single_join_phase_counts_as_firstboot_done_and_shows_join_state(client, app, vms, ready):
+    vm = _single(client, app, vms)
+    vm.status = status_json("running", "J40", phase="cluster-join")
+    v = statuses(client)["aio"]
+    assert v["stage"] == "done" and v["error"] is None and v["join"]["state"] == "running" and v["join"]["step"] == "J40"
+    vm.status = status_json("failed", "J40", error={"exit_code": 4, "message": "J40 실패", "hint": "로그 확인"}, failed_step="J40", phase="cluster-join")
+    v = statuses(client)["aio"]
+    assert v["stage"] == "done" and v["join"]["state"] == "failed" and v["join"]["exit_code"] == 4 and v["error"] is None
+
+
+def test_single_join_watch_reaches_done(client, app, vms, ready):
+    vm = _single(client, app, vms)
+    vm.status_seq = [status_json("done", "F90"), status_json("done", "J90", phase="cluster-join")]
+    job = wait_job(app, client.post("/api/cluster-join", json={}))
+    assert job["state"] == "succeeded" and not any(c[0] == "bp-cluster-join" for c in vm.calls)
+
+
+def test_single_join_watch_failure_carries_exit_code(client, app, vms, ready):
+    vm = _single(client, app, vms)
+    vm.status_seq = [status_json("done", "F90"), status_json("done", "F90"), status_json("failed", "J40", phase="cluster-join")]
+    vm.status_seq[-1]["exit_code"] = 4
+    # first read is the guard (join not failed yet); the watcher then sees the failure
+    job = wait_job(app, client.post("/api/cluster-join", json={}))
+    assert job["state"] == "failed" and job["error"]["exit_code"] == 4
+
+
+def test_single_retry_after_failed_join_runs_local_over_ssh(client, app, vms, ready):
+    vm = _single(client, app, vms)
+    vm.status = status_json("failed", "J40", phase="cluster-join")
     wait_job(app, client.post("/api/cluster-join", json={}))
     assert vm.calls[-1] == ["bp-cluster-join", "--local"]
+
+
+def test_hc_confirm_without_job_checks_bp_status(client, app, vms, ready):
+    vm = _single(client, app, vms)
+    vm.status = status_json("running", "J40", phase="cluster-join")
+    assert client.post("/api/hc-confirm").status_code == 409
+    vm.status = status_json("waiting_operator", "J70", phase="cluster-join")
+    hc = wait_job(app, client.post("/api/hc-confirm"))
+    assert hc["state"] == "succeeded" and vm.calls[-1] == ["bp-cluster-join", "--confirm", "hc"]
+
+
+def test_ha_join_retry_from_step_allowed_after_controller_join_failed(client, app, vms, ready):
+    deploy(client, app)
+    all_done(vms, client)
+    vms[ip_of("db1")].status = status_json("failed", "J40", phase="cluster-join")
+    assert statuses(client)["db1"]["stage"] == "done"
+    job = wait_job(app, client.post("/api/cluster-join", json={"from_step": "J40"}))
+    assert job["state"] == "succeeded" and vms[ip_of("db1")].calls[-1] == ["bp-cluster-join", "--from", "J40"]
 
 
 # ---- ledger API and cleanup preview ----------------------------------------------------------------------------------------------
