@@ -13,11 +13,11 @@ docs/design.md 전체를 읽고 0단계를 진행해 줘. 팀원은 아직 만�
 1) CLAUDE.md "구성 요소" 표대로 디렉터리 뼈대를 만든다(빈 패키지, __init__.py, role 디렉터리, tests/).
 2) catalog/roles.yaml, presets.yaml, topologies.yaml을 설계서 표 그대로 작성한다(single/aio, aio-full, ha6-lab, ha10-min, ha16-max, custom).
 3) docs/contracts/에 계약 문서 4개를 쓴다:
-   - inventory.md: 그룹 이름, host_vars·group_vars 변수 이름과 타입, secrets.yml 키 목록
+   - inventory.md: 그룹 이름, host_vars·group_vars 변수 이름과 타입, ansible-secrets.yml 키 목록(사람이 넣는 입력 파일 secrets.input.yaml과 구분)
    - state.md: state/<step>.json, report.json, cluster-release.json, deploy-ledger.json 형식
    - exit-codes.md: 종료 코드 0, 2~8과 BpError 형식
    - manager-api.md: 배포 관리자 로컬 웹 API 목록(경로, 요청, 응답)
-4) examples/answer-single.yaml, answer-ha6-lab.yaml, secrets.example.yaml
+4) examples/answer-single.yaml, answer-ha6-lab.yaml, answer-ha10-min.yaml, secrets.input.example.yaml
 5) Makefile을 실제 경로에 맞게 다듬고 make check가 빈 상태에서 통과하게 한다.
 6) docs/open-items.md에 설계서 "미확정 항목"을 체크리스트로 옮긴다.
 계획을 먼저 보여 주고, 승인하면 진행해. 끝나면 커밋하고 계약 문서 4개를 요약해 줘.

@@ -21,5 +21,5 @@ color: blue
 - Python 3.9 호환, 표준 라이브러리 + PyYAML + Jinja2 + cryptography만.
 - 서버 설정을 바꾸는 코드를 쓰지 않는다(그건 Ansible 담당).
 - V-xx 규칙마다 통과·실패 fixture를 하나씩 만든다(T-01). derive는 T-03, ovf는 T-04.
-- 비밀값은 어떤 출력에도 남기지 않는다. `secrets.yml`은 0600으로 쓴다.
+- 비밀값은 어떤 출력에도 남기지 않는다. `ansible-secrets.yml`(계산 결과)은 0600으로 쓴다. 입력 파일 이름은 `secrets.input.yaml`이다. 비밀값 계산은 Scrypt 마스터 키 → HKDF, 사이트 지문은 HMAC(design.md "사이트 암호문구").
 - 완료 전 `make test-python lint` 통과.

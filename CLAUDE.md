@@ -21,7 +21,7 @@
 3. **비밀값**: 로그, 예외 메시지, 테스트 스냅샷, report.json, `.bpproj`에 남기지 않는다. Ansible task는 `no_log: true`. 명령줄 인자로 비밀번호를 넘기지 않는다.
 4. **폐쇄망**: 현장에서 pip, ansible-galaxy, npm으로 내려받지 않는다. Ansible은 ansible-core + `ansible/collections/`에 묶은 컬렉션만. Python 입력 도구(VM 안)는 표준 라이브러리 + PyYAML + Jinja2 + cryptography만.
 5. **서버 설정을 바꾸는 코드는 Ansible에만** 둔다. Python 입력 도구는 입력·검증·비밀값 계산·inventory 생성만 한다. 배포 관리자(exe)는 지시와 감시만 하고 Windows에서 Ansible을 실행하지 않는다.
-6. **멱등성**: 모든 playbook은 두 번 실행해서 두 번째에 changed 0건이어야 한다. `command`/`shell`에는 `creates`/`removes` 또는 `changed_when`을 반드시 붙인다.
+6. **멱등성**: 모든 playbook은 두 번 실행해서 두 번째에 changed 0건이어야 한다(예외: redis.conf·sentinel.conf는 최초 생성만, design.md "멱등성" 참고). `command`/`shell`에는 `creates`/`removes` 또는 `changed_when`을 반드시 붙인다.
 7. **되돌리기 어려운 단계**(J10 덤프·복원, F80 dbCreate.sh, 배포 관리자의 VM 삭제)는 확인 단계 없이 실행하지 않는다.
 8. **자기 담당 디렉터리만 수정한다.** 다른 디렉터리나 `catalog/`, `docs/contracts/`를 바꿔야 하면 리드에게 메시지로 요청한다.
 

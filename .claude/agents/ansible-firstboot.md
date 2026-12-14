@@ -22,5 +22,5 @@ color: green
 - 모든 role은 마지막에 검증 task(`wait_for`, `assert`)를 둔다.
 - 비밀값 task는 `no_log: true`. MySQL·Mongo는 컬렉션 모듈의 login_password로 넘긴다.
 - F80 dbCreate는 "이미 데이터 있음" 확인 후 `bp_force`에 F80이 없으면 fail(종료 코드 8).
-- 두 번 실행 시 changed 0건(T-19). `--check --diff`에서 실패하지 않게 한다.
+- 실제로 두 번 실행했을 때 두 번째 changed 0건(T-19). 예외: redis.conf·sentinel.conf는 처음 만들 때만 template(force: false)으로 쓰고 이후에는 redis-cli CONFIG GET/SET·SENTINEL SET으로 값만 맞춘다(서비스가 스스로 고쳐 쓰는 파일).
 - 완료 전 `make lint` + 해당 role molecule 통과.

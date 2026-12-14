@@ -16,7 +16,7 @@ Bright Pattern(BPCC) 온프레미스를 **골든 이미지 1개 + 사이트 응�
 **범위 밖**
 
 - OS 설치 자체, BP 라이선스, 테넌트·트렁크·시나리오 설정, 업그레이드 자동화.
-- Service Provider의 `Hosts & Components` 등록 자동화. 공식 가이드에 API가 없어 v1은 체크리스트를 생성하고 사람이 등록한다(9장 미확정 항목 참고).
+- Service Provider의 `Hosts & Components` 등록 자동화. 공식 가이드에 API가 없어 v1은 체크리스트를 생성하고 사람이 등록한다('미확정 항목과 출처' 장 참고).
 
 **용어**
 
@@ -24,7 +24,7 @@ Bright Pattern(BPCC) 온프레미스를 **골든 이미지 1개 + 사이트 응�
 | --- | --- |
 | 골든 이미지 | OS 튜닝과 BP·서드파티 RPM 설치까지 끝내고, 서비스는 꺼 두고, 서버 고유값을 지운 VM 이미지 |
 | 응답 파일 | 사이트 전체 서버 목록·역할·DB 짝 관계를 담은 `answer.yaml`. 모든 VM에 같은 파일을 넣는다 |
-| 비밀 파일 | 비밀번호·키를 담은 `secrets.yaml`. 응답 파일과 분리해 seed ISO로만 전달한다 |
+| 비밀 파일 | 비밀번호·키를 담은 `secrets.`input.yaml. 응답 파일과 분리해 seed ISO로 전달하거나, 비밀 파일 없이 사이트 암호문구에서 계산한다 |
 | 노드 식별값 | 이 VM이 응답 파일의 어느 서버인지 알려 주는 값(`node_name`). OVF 속성이나 cloud-init `meta-data`로 받는다 |
 | 컨트롤러 | cluster-join을 실행하는 서버. 응답 파일 `cluster.controller`로 지정(기본값: Config DB master) |
 
@@ -46,7 +46,7 @@ Bright Pattern(BPCC) 온프레미스를 **골든 이미지 1개 + 사이트 응�
 | Java 11 | 포함 | `dnf install java-11-openjdk java-11-openjdk-devel java-11-openjdk-headless` | 그대로 사용 |
 | MariaDB 10.6 | 포함 | 공식 repo 스크립트 → `MariaDB-server/client/backup` 설치, `my.cnf` 값, 계정 3종, tz 로드 | 설치만 이미지에서, **계정·tz·server-id는 first-boot에서** (데이터 디렉터리를 비워 둬야 하므로) |
 | MongoDB 7.0 | 포함 | repo 파일 → `mongodb-org` 설치, bind 해제, wiredTiger | 서드파티 소프트웨어 페이지는 4.4라고 해 **버전이 상충**함. v1은 7.0으로 고정하고 BP에 확인 필요 |
-| Redis 7 + Sentinel | 포함 | remi repo → `dnf install --enablerepo remi @redis:7` | 그대로 사용, 서비스는 disable |
+| Redis 7 + Sentinel | 포함 | remi repo → `dnf install --enablerepo remi @redis:remi-7.2 (가이드 예시는 @redis:7이지만 최소 7.2를 보장하려고 스트림 고정. 설치 후 redis-server --version이 7.2 이상인지 검사 [추정: remi 스트림 이름은 빌드 때 dnf module list로 확인])` | 그대로 사용, 서비스는 disable |
 | Nginx | 포함 | nginx.org mainline repo → `dnf install nginx` | 그대로 사용 |
 | iptables, firewalld 중지 | 포함 | `iptables-services` 설치, firewalld mask | 그대로 사용 |
 | keepalived(VRRP) | 포함 | `yum install keepalived` | 그대로 사용, disable |
@@ -68,12 +68,12 @@ Bright Pattern(BPCC) 온프레미스를 **골든 이미지 1개 + 사이트 응�
 빌드는 깨끗한 OL 9.6 이상 VM 1대에서 실행하고, 각 단계는 다시 돌려도 결과가 같아야 합니다.
 
 1. OS 확인: `/etc/oracle-release` 9.6 이상, `uname -r`에 `uek`가 없을 것(RHCK), x86\_64.
-2. `dnf -y update` 후 재부팅. RHCK가 기본 커널인지 다시 확인.
+2. `dnf -y update` 후 재부팅. RHCK가 기본 커널인지 다시 확인. dracut-config-generic 설치 후 dracut -f --regenerate-all로 VMware·KVM 드라이버를 모두 담은 initramfs를 만든다.
 3. SELinux 비활성(`/etc/selinux/config`에 `SELINUX=disabled`), firewalld 중지·mask, `iptables-services` 설치.
-4. 커널 파라미터를 `/etc/sysctl.d/90-bp.conf`로 배포: `kernel.core_pattern = /usr/tmp/core.%e.%p`, `net.ipv4.tcp_syn_retries = 2`, `net.ipv4.ip_local_reserved_ports = 45000-45500`, `fs.file-max = 2097152`, `fs.inotify.max_user_watches = 65536`.
+4. 커널 파라미터를 `/etc/sysctl.d/90-bp.conf`로 배포: `kernel.core_pattern = /usr/tmp/core.%e.%p`, `net.ipv4.tcp_syn_retries = 2`, `net.ipv4.ip_local_reserved_ports = 45000-45500`, `fs.file-max = 2097152`, `fs.inotify.max_user_watches = 65536`, vm.max\_map\_count = 262144(MongoDB 6.0 이상과 Elasticsearch 요구값).
 5. `/etc/security/limits.d/service_pattern_limits.conf`: `* soft core unlimited`, `spuser soft nofile 8192`, `spuser hard nofile 8192`.
 6. 폰트(MS Core, IPA Mincho) 설치 후 `fc-cache -f /usr/share/fonts/`.
-7. Java 11, MariaDB 10.6, MongoDB 7.0, Redis 7, Nginx, keepalived, chrony 설치. 선택: Elasticsearch, InfluxDB, FFmpeg, monit.
+7. Java 11, MariaDB 10.6, MongoDB 7.0, Redis 7.2(remi 스트림 고정), Nginx, keepalived, chrony 설치. 선택: Elasticsearch, InfluxDB, FFmpeg, monit.
 8. BP RPM(`servicepattern-core`, `servicepattern-web`, Users Auth, 선택: List API) 설치.
 9. `bp-deploy` 도구를 `/opt/bp-deploy`에 설치하고 `bp-firstboot.service`를 enable.
 10. **모든 서비스 disable**: mariadb, mongod, redis, redis-sentinel, nginx, keepalived, elasticsearch, users-auth, 그리고 BP 서비스 전부. BP 설치 스크립트가 모든 컴포넌트를 자동 시작으로 등록하므로 반드시 끈다.
@@ -87,9 +87,10 @@ Bright Pattern(BPCC) 온프레미스를 **골든 이미지 1개 + 사이트 응�
 | 대상 | 처리 |
 | --- | --- |
 | `/etc/machine-id` | 빈 파일로 truncate(삭제하지 않음) |
+| /var/lib/dbus/machine-id, /var/lib/systemd/random-seed | dbus machine-id는 심볼릭 링크면 두고(OL9 기본은 /etc/machine-id 링크) 실제 파일일 때만 삭제. random-seed는 삭제(VM마다 난수 씨앗이 같아지는 것 방지) |
 | SSH host key | `/etc/ssh/ssh_host_*` 삭제(첫 부팅 시 재생성) |
 | NetworkManager 연결 프로파일 | `/etc/NetworkManager/system-connections/*` 삭제 |
-| MariaDB 데이터 | `/var/lib/mysql/*` 비우기(서비스를 한 번도 시작하지 않았으면 비어 있음) |
+| MariaDB 데이터 | `/var/lib/mysql/*` 비우기(패키지 버전에 따라 설치 때 시스템 테이블이 미리 만들어질 수 있으므로 항상 비움. 초기화는 F45가 mariadb-install-db로 다시 함) |
 | MongoDB 데이터 | `/var/lib/mongo/*` 비우기 |
 | Redis 데이터 | `/var/lib/redis/*` 비우기 |
 | BP 설정 | `/etc/servicepattern/Configuration.cfg`, `cfgserver.cfg`, `server.pem`을 RPM 기본값으로 되돌림 |
@@ -113,21 +114,22 @@ KVM은 `virt-sysprep`로 대부분 처리되지만 BP·DB 항목은 직접 지�
 ```
 /opt/bp-deploy/
 ├── bin/
+│   ├── bp-deploy             # 관리 명령: purge-secrets, release-check 등
 │   ├── bp-firstboot          # systemd 1회 실행 진입점 (Python 입력 → ansible-playbook)
-│   ├── bp-cluster-join       # 컨트롤러에서 1회 실행
+│   ├── bp-cluster-join       # 컨트롤러에서 1회 실행 (single은 --local)
 │   ├── bp-validate           # 응답 파일만 검증 (배포 전 PC에서도 실행)
 │   ├── bp-status             # 단계별 상태·로그 위치 출력
 │   ├── bp-image-build        # 골든 이미지 빌드 (image-build.yml 호출)
 │   └── bp-image-seal         # 이미지 봉인 (image-seal.yml 호출)
 ├── bpdeploy/                 # Python 입력 도구 (F00, F05만)
 │   ├── cli.py                # argparse, 하위 명령 분기, ansible-playbook 호출과 종료 코드 변환
-│   ├── inputs.py             # 입력 수집: seed ISO, OVF ovfEnv, NoCloud
+│   ├── inputs.py             # 입력 수집: seed ISO, OVF ovfEnv, guestinfo.bp.*, NoCloud
 │   ├── ovf.py                # OVF 속성 → answer.yaml 변환
 │   ├── model.py              # 응답 파일 → dataclass, 프리셋·토폴로지 전개
-│   ├── derive.py             # 사이트 암호문구 → 비밀값 계산, 사이트 지문
+│   ├── derive.py             # 암호문구 → Scrypt 마스터 키 → HKDF 비밀값, HMAC 사이트 지문
 │   ├── validate.py           # 검증 규칙 (V-xx)
 │   ├── roles.py              # 역할 카탈로그 로딩, 노드별 역할 계산
-│   └── inventory.py          # inventory.yml + group_vars + host_vars + secrets.yml 생성
+│   └── inventory.py          # inventory.yml + group_vars + host_vars + ansible-secrets.yml 생성
 ├── ansible/
 │   ├── ansible.cfg           # 로컬 컬렉션 경로, 콜백, log_path
 │   ├── playbooks/
@@ -136,31 +138,45 @@ KVM은 `virt-sysprep`로 대부분 처리되지만 BP·DB 항목은 직접 지�
 │   │   ├── add-node.yml      # 증설 (--add-node)
 │   │   ├── image-build.yml   # B20~B70
 │   │   └── image-seal.yml    # B80 봉인
-│   ├── roles/                # bp_identity, bp_network, bp_mariadb, bp_mongo ... (7장)
+│   ├── roles/                # bp_identity, bp_network, bp_mariadb, bp_mongo ... ('스크립트 모듈 설계' 장)
 │   │   └── <role>/{tasks,templates,handlers,defaults}/
 │   ├── callback_plugins/
 │   │   └── bp_state.py       # 단계 상태 JSON, report.json, 콘솔·/etc/issue 표시
 │   └── collections/          # 오프라인 번들: ansible.posix, community.general,
 │                             #   community.mysql, community.mongodb
 ├── catalog/
-│   ├── roles.yaml            # 역할 → 서비스·템플릿·포트 (4장)
+│   ├── roles.yaml            # 역할 → 서비스·템플릿·포트 ('역할 정의' 장), rtp_port_range 등 상수
 │   ├── presets.yaml          # 가이드 권장 배치 프리셋
 │   └── topologies.yaml       # 토폴로지·슬롯 정의 (배포 마법사)
-├── systemd/bp-firstboot.service
+├── systemd/
+│   ├── bp-firstboot.service
+│   └── bp-cluster-join-local.service   # single 전용 oneshot (bp-cluster-join --local)
+├── packaging/
+│   ├── bp.ovf.j2             # OVF 디스크립터 (ProductSection, DeploymentOptionSection)
+│   ├── ks/bp-ol9.ks          # OL9 킥스타트
+│   └── packer/bp-ol9.pkr.hcl # Packer 템플릿 (KVM 빌드 → qcow2·OVA)
+├── tools/
+│   ├── make-seed-iso         # VM별 NoCloud seed ISO 생성
+│   └── export-image          # qemu-img convert, ovftool로 qcow2·OVA 내보내기, 체크섬
 ├── client/bp-deploy-client   # 운영자 PC용 명령행 입력 도구
 ├── manager/                  # Windows 배포 관리자 (bp-deploy-manager.exe)
 │   ├── app.py                # FastAPI, 127.0.0.1 + 토큰, 브라우저 열기
 │   ├── api/                  # 프로젝트, 검증, 배포, 작업 상태 API
 │   ├── hypervisor/kvm.py     # SSH(paramiko): 풀·네트워크 조회, 업로드, virt-install
-│   ├── hypervisor/vmware.py  # pyVmomi: ImportVApp, OVF 속성, 디스크·사양 변경
+│   ├── hypervisor/vmware.py  # pyVmomi: ImportVApp, OVF 속성, guestinfo.bp.*, 디스크·사양 변경
 │   ├── seediso.py            # pycdlib로 NoCloud seed ISO 생성
 │   ├── jobs.py               # 백그라운드 작업, 진행 상태 저장
+│   ├── ledger.py             # deploy-ledger.json: 만든 자원 기록, 실패 시 정리
+│   ├── release.py            # cluster-release.json: 이미지·BP 버전 기록 (V-32)
+│   ├── imagebuild.py         # 빌드 서버에 SSH로 bp-image-build(B00~B90) 실행
 │   ├── vmssh.py              # deploy_ssh 키로 VM 접속, bp-status, bp-cluster-join
 │   ├── web/                  # 정적 HTML·JS 화면 (12단계 마법사)
 │   └── packaging/manager.spec  # PyInstaller 단일 exe
-├── examples/answer-single.yaml, answer-ha-min.yaml, secrets.example.yaml
+├── examples/
+│   ├── answer-single.yaml, answer-ha6-lab.yaml, answer-ha10-min.yaml
+│   └── secrets.input.example.yaml
 └── tests/
-    ├── python/               # pytest, fixtures/
+    ├── python/               # pytest, fixtures/, golden/
     ├── lint/                 # ansible-lint, yamllint 설정
     └── molecule/             # role 단위 시나리오 (single, ha6-lab)
 ```
@@ -170,7 +186,7 @@ KVM은 `virt-sysprep`로 대부분 처리되지만 BP·DB 항목은 직접 지�
 | 경로 | 용도 |
 | --- | --- |
 | `/etc/bp-deploy/answer.yaml` | 수집·정규화된 응답 파일 사본 (권한 0600) |
-| `/etc/bp-deploy/secrets.yaml` | 비밀 파일 사본 (0600, root) |
+| `/etc/bp-deploy/secrets.input.yaml`, `/etc/bp-deploy/ansible-secrets.yml` | 비밀 파일 사본 (0600, root) |
 | `/etc/bp-deploy/node.env` | 이 VM의 `NODE_NAME`, 입력 출처 |
 | `/var/lib/bp-deploy/state/<step>.json` | 단계별 상태: `status`, `input_hash`, `started`, `finished`, `attempts` |
 | `/var/lib/bp-deploy/report.json` | 마지막 실행 요약 |
@@ -197,7 +213,7 @@ KVM은 `virt-sysprep`로 대부분 처리되지만 BP·DB 항목은 직접 지�
 | `chrony.conf.j2` | `/etc/chrony.conf` | NTP 서버 |
 | `elasticsearch.yml.j2` | `/etc/elasticsearch/elasticsearch.yml` | 선택 역할 |
 
-**산출물(Sonnet이 만들어야 할 것)**: 위 코드 트리, OVF 디스크립터 템플릿(`packaging/bp.ovf.j2`), seed ISO 생성 스크립트(`tools/make-seed-iso`), 예시 응답 파일 2종, pytest·ansible-lint·molecule 테스트, `README.md`(운영자용 사용 절차).
+**산출물(Sonnet이 만들어야 할 것)**: 위 코드 트리, OVF 디스크립터 템플릿(`packaging/bp.ovf.j2`), seed ISO 생성 스크립트(`tools/make-seed-iso`), 예시 응답 파일 3종(single, ha6-lab, ha10-min), pytest·ansible-lint·molecule 테스트, `README.md`(운영자용 사용 절차).
 
 ## 응답 파일 스키마와 검증 규칙
 
@@ -246,7 +262,7 @@ hosts:
     ip: 10.0.6.21
     prefix: 24
     gateway: 10.0.6.1
-    roles: []                   # 짝 없는 역할만 (4장)
+    roles: []                   # 짝 없는 역할만 ('역할 정의' 장)
     bp_components: preset:app   # H&C 체크리스트용. 목록 또는 preset:<이름>
   - name: bp-app2
     ip: 10.0.6.22
@@ -280,9 +296,9 @@ hosts:
     bp_components: preset:rtp
 ```
 
-`single` 모드는 `hosts` 1개만 적고 `cluster` 섹션은 생략합니다. 이때 도구는 모든 역할을 그 1대에 배정하고, 복제 없이(MariaDB 단독, Mongo 단독 접속 문자열, Redis master 1 + Sentinel 1, 쿼럼 1) 구성합니다.
+`single` 모드는 `hosts` 1개만 적고 `cluster` 섹션은 생략합니다. 이때 도구는 모든 역할을 그 1대에 배정하고, 복제 없이(MariaDB 단독, Mongo 단일 멤버 replica set(rs0, 개발기 장과 같음), Redis master 1 + Sentinel 1, 쿼럼 1) 구성합니다.
 
-### 비밀 파일 (`secrets.yaml`)
+### 비밀 파일 (`secrets.input.yaml`)
 
 ```yaml
 mariadb:  {root_password: "", super_password: "", readerwriter_password: "", replicator_password: ""}
@@ -295,7 +311,7 @@ deploy_ssh: {private_key: "", public_key: ""}   # cluster-join이 다른 노드�
 elastic:  {elastic_sync_password: ""}         # elastic 역할이 있을 때만
 ```
 
-- `enc_key`는 **한번 쓰면 바꿀 수 없으므로** 사이트별로 한 번 만들고 보관합니다(`openssl rand -hex 32`). 도구는 비어 있으면 만들지 않고 오류로 멈춥니다. 자동 생성하면 VM마다 다른 키가 생길 수 있기 때문입니다.
+- `enc_key`는 **한번 쓰면 바꿀 수 없으므로** 사이트별로 한 번 만들고 보관합니다(`openssl rand -hex 32`). 비밀 파일 경로에서는 비어 있으면 무작위로 만들지 않고 오류로 멈춥니다(VM마다 다른 키가 생기기 때문). 암호문구 경로에서는 모든 VM이 같은 암호문구에서 같은 enc\_key를 계산하므로 비워 둬도 됩니다.
 - 비밀 파일 값은 로그에 `***`로만 남깁니다.
 
 ### 필드 규칙
@@ -313,8 +329,9 @@ elastic:  {elastic_sync_password: ""}         # elastic 역할이 있을 때만
 | `cluster.*` | ha에서 예 | 호스트명 참조 | 아래 검증 규칙 |
 | `hosts[].name` | 예 | 소문자 RFC1123, 63자 이하 | H&C 표시명과 같아야 함 |
 | `hosts[].ip`, `prefix`, `gateway` | 예 | IPv4 | 가이드: IPv4 고정 주소 |
-| `hosts[].roles` | 아니오 | 4장 역할 이름 | 짝 없는 역할만 |
-| `hosts[].bp_components` | 아니오 | 컴포넌트 이름 목록 또는 `preset:<이름>` | 9장 H&C 체크리스트 생성용 |
+| `hosts[].roles` | 아니오 | '역할 정의' 장의 역할 이름 | 짝 없는 역할만 |
+| `hosts[].bp_components` | 아니오 | 컴포넌트 이름 목록 또는 `preset:<이름>` | J70 H&C 체크리스트 생성용 |
+| hosts\[\].volumes | 아니오 | 목록: {path: data \| mysql \| mongo \| audio \| screens, device: /dev/sdb 또는 size\_gb: 숫자} | 없으면 비어 있는 두 번째 디스크 1개를 /data로 자동 사용(F35). 디스크가 없으면 OS 디스크에 그대로 두고 V-26 WARN |
 
 ### 검증 규칙
 
@@ -331,15 +348,15 @@ elastic:  {elastic_sync_password: ""}         # elastic 역할이 있을 때만
 | V-07 | ERROR | `config_db.master`와 `slave`가 모두 있고 서로 다름 | Config DB 복제 |
 | V-08 | ERROR | `reporting_db`가 있으면 V-07과 같은 규칙 | Reporting DB 복제 |
 | V-09 | ERROR | 한 호스트의 MariaDB가 한쪽에선 master, 다른 쪽에선 slave가 되면 안 됨 | \[추정\] 인스턴스 1개, `read_only` 충돌 방지 |
-| V-10 | ERROR | Mongo: 투표 멤버 수(members + arbiter)가 홀수이고 3 이상, arbiter는 members에 없음 | MongoDB 복제(master·slave·arbiter) |
-| V-11 | ERROR | Redis: master ≠ replica, Sentinel 3대가 서로 다른 호스트 | Redis 설치 |
+| V-10 | ERROR | Mongo(ha만): 투표 멤버 수(members + arbiter)가 홀수이고 3 이상, arbiter는 members에 없음 | MongoDB 복제(master·slave·arbiter) |
+| V-11 | ERROR | Redis(ha만): master ≠ replica, Sentinel 3대가 서로 다른 호스트 | Redis 설치 |
 | V-12 | ERROR | `config_servers` 개수가 홀수 | 최소 운영 구성 각주 |
 | V-13 | ERROR | `users_auth`에 `config_servers[0]` 포함 | Users Auth 설치 |
 | V-14 | WARN | `users_auth`가 모든 `config_servers`를 포함하지 않음 | Users Auth RPM은 모든 config 서비스 호스트에 설치 |
 | V-15 | WARN | `rtp` 역할 호스트에 다른 역할이 있음 | 솔루션 확장: RTP 호스트에 다른 활성 컴포넌트 금지 |
 | V-16 | WARN | `ha`인데 `web`이 1대, 또는 `web` 2대 이상인데 `vip` 없음 | VRRP 설정 |
-| V-17 | ERROR | 역할에 필요한 비밀 값이 비어 있음, `enc_key` 81자 초과 | Users Auth 설치 |
-| V-18 | ERROR | 비밀 값에 따옴표, 역슬래시, 공백, `#` 포함 | \[추정\] cfg 파일 파싱 깨짐 방지 |
+| V-17 | ERROR | 역할에 필요한 비밀 값이 비어 있음(암호문구 경로에서는 J40이 만드는 Users Auth 키쌍·server.pem은 제외), `enc_key` 81자 초과 | Users Auth 설치 |
+| V-18 | ERROR | 비밀 값(PEM, keyfile\_b64 같은 여러 줄·인코딩 값 제외)에 따옴표, 역슬래시, 공백, `#` 포함 | \[추정\] cfg 파일 파싱 깨짐 방지 |
 | V-19 | ERROR | `tls.server_pem`에 개인키와 인증서가 모두 있음 | `server.pem` 형식 |
 | V-20 | WARN | 인증서 CN/SAN에 `public_hostname` 없음 |  |
 | V-21 | ERROR | `bp_version`이 설치된 RPM 버전과 다름 (first-boot 시) | 이미지·응답 파일 불일치 방지 |
@@ -391,8 +408,8 @@ elastic:  {elastic_sync_password: ""}         # elastic 역할이 있을 때만
 | `web` | TCP 80, 443 | Firewalls |
 | `vrrp` | VRRP 프로토콜(112) | Firewalls |
 | BP 컴포넌트에 Agent Server | TCP 45025 (HTTPS 상담원 연결) | Firewalls, Component Port Usage |
-| BP 컴포넌트에 SIP Processor | UDP 5060, 5080, TCP 5061 | Firewalls |
-| `rtp` | UDP 40000-65535 | Firewalls |
+| BP 컴포넌트에 SIP Processor | UDP 5060, TCP 5061, 선택 UDP 5080(Install·Deployment 가이드 방화벽 표에 있음, 트렁크가 5080을 쓸 때만 catalog 옵션 sip\_alt\_port로 염) | Firewalls |
+| `rtp` | UDP 40000-65535(Install·Deployment 가이드의 Firewalls 기준. 같은 Deployment 가이드의 Port Usage 표는 40000-60000으로 서로 다름. catalog 상수 rtp\_port\_range 하나로 두고 기본값은 넓은 쪽 40000-65535, BP 확인 후 조정 \[추정\]) | Firewalls |
 | `screen` | TCP 45170 (Collector가 있으면 45230) | Firewalls |
 | 선택 `snmp_source` | UDP 161 (해당 출발지만) | 설치 가이드 9단계 |
 
@@ -413,7 +430,7 @@ Aggregator, Scheduler, Provisioning Server, Real-Time Data Provider처럼 한두
 
 ## 입력 전달: OVF Properties와 seed ISO
 
-입력은 세 가지이고 전달 경로가 다릅니다. **노드 식별값**은 VM마다 다르므로 OVF 속성 또는 VM별 seed ISO로, **응답 파일**은 사이트 공통이므로 seed ISO(또는 OVF 속성), **비밀 파일**은 seed ISO로만 받습니다. OVF 속성은 VM 설정(.vmx)과 vCenter에 평문으로 남기 때문입니다.
+입력은 세 가지이고 전달 경로가 다릅니다. **노드 식별값**은 VM마다 다르므로 OVF 속성 또는 VM별 seed ISO로, **응답 파일**은 사이트 공통이므로 seed ISO(또는 OVF 속성), **비밀 파일**은 seed ISO로 받거나, 비밀 파일 없이 OVF 속성의 사이트 암호문구 1개에서 계산합니다. OVF 속성은 VM 설정(.vmx)과 vCenter에 평문으로 남기 때문입니다.
 
 `inputs.py`가 아래 순서로 찾아서 `/etc/bp-deploy/`에 정규화된 사본을 만들고, 이후 단계는 출처를 신경 쓰지 않습니다. 같은 값이 여러 곳에 있으면 위쪽이 이깁니다.
 
@@ -421,7 +438,7 @@ Aggregator, Scheduler, Provisioning Server, Real-Time Data Provider처럼 한두
 | --- | --- | --- | --- |
 | 노드 식별값(`node_name`, ip, prefix, gateway) | seed ISO의 `meta-data`(`local-hostname`) 또는 `node.yaml` | OVF 속성 `bp.*` | 30초 간격 10회 재시도 후 종료 코드 3 |
 | 응답 파일 | seed ISO `answer.yaml` | OVF 속성 `bp.answer_b64` | 종료 코드 3 |
-| 비밀 파일 | seed ISO `secrets.yaml` | 없음 | 종료 코드 3 |
+| 비밀 파일 | seed ISO `secrets.input.yaml` | OVF 속성 `bp.site_passphrase` → derive.py 계산값(J40이 만드는 Users Auth 키쌍·server.pem 제외) | 종료 코드 3 |
 
 노드의 IP·prefix·gateway는 응답 파일 `hosts[]`에도 있으므로, 식별값에는 `node_name`만 있어도 됩니다. 둘 다 있고 값이 다르면 V-04 계열 ERROR로 멈춥니다.
 
@@ -437,7 +454,7 @@ Aggregator, Scheduler, Provisioning Server, Real-Time Data Provider처럼 한두
 | `bp.gateway` | string | 아니오 |  |
 | `bp.answer_b64` | string | 아니오 | `gzip` 후 base64한 `answer.yaml`. seed ISO가 없을 때만 사용 |
 
-VM 안에서는 `vmtoolsd --cmd "info-get guestinfo.ovfEnv"`로 XML을 읽고 `PropertySection`의 `oe:key`/`oe:value`를 파싱합니다. 비밀 파일은 데이터스토어에 올린 seed ISO를 VM CD-ROM에 연결해 전달합니다. OVF 속성 문자열 길이 제한이 있을 수 있어 \[추정\] 응답 파일은 seed ISO를 기본으로 합니다.
+VM 안에서는 `vmtoolsd --cmd "info-get guestinfo.ovfEnv"`로 XML을 읽고 `PropertySection`의 `oe:key`/`oe:value`를 파싱합니다. 비밀 파일은 데이터스토어에 올린 seed ISO를 VM CD-ROM에 연결해 전달하거나, 사이트 암호문구(bp.site\_passphrase) 속성에서 계산합니다. ESXi 단독 호스트(vCenter 없음)는 OVF 속성을 VM에 전달하지 않으므로(guestinfo.ovfEnv가 비어 있음), 배포 관리자가 seed ISO를 붙이거나 VM extraConfig에 guestinfo.bp.<키>를 직접 써 넣습니다. inputs.py는 guestinfo.ovfEnv가 없으면 vmtoolsd --cmd 'info-get guestinfo.bp.<키>'로 같은 값을 읽습니다 \[환경 확인 필요: 대상 ESXi 버전에서 T-21로 확인\]. OVF 속성 문자열 길이 제한이 있을 수 있어 \[추정\] 응답 파일은 seed ISO를 기본으로 합니다.
 
 ### KVM: NoCloud 형식 seed ISO
 
@@ -448,17 +465,17 @@ seed-bp-db1.iso  (label: cidata)
 ├── meta-data        # instance-id: bp-db1-0001 / local-hostname: bp-db1
 ├── user-data        # "#cloud-config" 한 줄 (형식 호환용)
 ├── answer.yaml
-└── secrets.yaml
+└── secrets.input.yaml
 ```
 
-`tools/make-seed-iso answer.yaml secrets.yaml --out ./seeds/`는 `hosts[]` 수만큼 VM별 ISO를 만듭니다. VMware에서도 같은 ISO를 쓸 수 있으며, 그 경우 OVF 속성은 비워도 됩니다.
+`tools/make-seed-iso answer.yaml secrets.input.yaml --out ./seeds/`는 `hosts[]` 수만큼 VM별 ISO를 만듭니다. VMware에서도 같은 ISO를 쓸 수 있으며, 그 경우 OVF 속성은 비워도 됩니다.
 
 ### 비밀 값 처리
 
-1. first-boot가 seed ISO를 `/run/bp-seed`에 읽기 전용으로 마운트하고 `secrets.yaml`을 `/etc/bp-deploy/secrets.yaml`(0600)로 복사한 뒤 바로 언마운트합니다.
+1. first-boot가 seed ISO를 `/run/bp-seed`에 읽기 전용으로 마운트하고 `secrets.`input.yaml을 /etc/bp-deploy/secrets.input`.yaml`(0600)로 복사한 뒤 바로 언마운트합니다.
 2. 운영자는 first-boot 완료 후 VM에서 ISO를 분리합니다(README 절차).
-3. cluster-join 성공 후 `bp-deploy purge-secrets`로 `/etc/bp-deploy/secrets.yaml`을 지울 수 있습니다. BP가 `cfgserver.cfg`에 DB 비밀번호를 평문으로 요구하므로 그 파일은 남습니다.
-4. OVF 속성으로 비밀값을 받는 방식은 아래 "배포 마법사"의 사이트 암호문구 1개만 허용하고, 랩과 운영 환경 모두 이 방식을 허용합니다(2026-12-14 결정). 운영 환경에서는 cluster-join 뒤 vApp 옵션의 암호문구 값 삭제와 암호문구의 사이트 문서 보관을 J90 완료 체크리스트의 필수 항목으로 둡니다. seed ISO의 secrets.yaml은 값을 직접 지정하고 싶을 때 쓰는 선택 경로입니다.
+3. cluster-join 성공 후 `bp-deploy purge-secrets`로 `/etc/bp-deploy/secrets.`input.yaml과 /etc/bp-deploy/ansible-secrets.yml을 둘 다 지울 수 있습니다. BP가 `cfgserver.cfg`에 DB 비밀번호를 평문으로 요구하므로 그 파일은 남습니다.
+4. OVF 속성으로 비밀값을 받는 방식은 아래 "배포 마법사"의 사이트 암호문구 1개만 허용하고, 랩과 운영 환경 모두 이 방식을 허용합니다(2026-12-14 결정). 운영 환경에서는 cluster-join 뒤 vApp 옵션의 암호문구 값 삭제와 암호문구의 사이트 문서 보관을 J90 완료 체크리스트의 필수 항목으로 둡니다. seed ISO의 secrets.input.yaml은 값을 직접 지정하고 싶을 때 쓰는 선택 경로입니다.
 
 ### 배포 마법사: Avaya SDM Client 방식 입력 화면
 
@@ -487,6 +504,7 @@ Avaya의 "EMS Instance Type: primary/secondary"처럼 사람이 위치를 고르
 | 토폴로지 | 슬롯 | 슬롯의 역할 (위치) | 근거 |
 | --- | --- | --- | --- |
 | `single` | `aio` | 전부 (복제 없음) | 배포 유형: 데모·교육 |
+| single | aio-full | 전부 + elastic, elastic-sync, InfluxDB (복제 없음) | 개발기 전용 \[추정\] |
 | `ha6-lab` | `app1` | config-server, users-auth, web, vrrp, mongo arbiter, sentinel, BP 프리셋 `app` | RTP 전용 2대 포함, 랩·소규모용 |
 |  | `app2` | config-server, users-auth, web, vrrp, BP 프리셋 `app` |  |
 |  | `db1` | config-db (master), reporting-db (master), mongo member, redis (master), sentinel, config-server, users-auth |  |
@@ -502,11 +520,12 @@ Avaya의 "EMS Instance Type: primary/secondary"처럼 사람이 위치를 고르
 |  | `h8` | reporting-db (slave), mongo member (rs.initiate 대상), redis (replica), sentinel |  |
 |  | `h9` | screen |  |
 |  | `h10` | elastic, elastic-sync |  |
+| ha16-max | h1 \~ h16 | '확장' 장의 '프리셋 ha16-max' 배치 그대로 (RTP h1\~h6, Config MySQL h13·h14, Reporting MySQL h15·h16, Mongo h14 arbiter·h15·h16, Redis·Sentinel h14\~h16) | 가이드 '솔루션 확장' 16호스트 구성. 범주 3 칸 대신 사이트 코드나 seed ISO로 입력 |
 | `custom` | 응답 파일의 `hosts[]` | 응답 파일이 정함 (seed ISO 필수) |  |
 
 2대짜리 HA(파일럿·스테이징)는 Mongo 투표 수와 Sentinel 3대를 서로 다른 호스트에 둘 수 없어 V-10, V-11을 통과하지 못하므로 프리셋으로 제공하지 않습니다.
 
-OVF `DeploymentOptionSection`에는 슬롯마다 항목 하나를 만듭니다(`ha`6-lab 6개, `ha10-min` 10개, `single` 1개). 항목 설명에 역할과 규모를 적습니다. 규모는 가이드 값을 따릅니다.
+OVF `DeploymentOptionSection`에는 슬롯마다 항목 하나를 만듭니다(`ha`6-lab 6개, `ha10-min` 10개, `ha16-max 16개, single 2개(aio, aio-full)`). 항목 설명에 역할과 규모를 적습니다. 규모는 가이드 값을 따릅니다.
 
 | 슬롯 종류 | vCPU | 메모리 | 디스크 | 근거 |
 | --- | --- | --- | --- | --- |
@@ -543,16 +562,16 @@ vCenter "템플릿 사용자 지정" 단계에 범주별로 나옵니다. 범주
 
 Avaya는 서버마다 관리자 비밀번호를 따로 묻지만, BP는 DB 계정·Redis 계정·`enc_key`가 **모든 서버에서 같아야** 합니다. 서버마다 10여 개 비밀번호를 똑같이 치게 하면 오타 한 번에 복제가 깨지므로, 암호문구 1개를 입력받아 나머지를 같은 규칙으로 계산합니다(`bpdeploy/derive.py`).
 
-- 계산식: `HKDF-SHA256(암호문구, salt = site.name, info = "bp-deploy/v1/<항목명>")`. 항목명 예: `mariadb.super`, `redis.password`, `users_auth.enc_key`, `deploy_ssh.ed25519`.
-- 비밀번호는 32자 영숫자로, `enc_key`는 64자 hex로, cluster-join용 SSH 키는 ed25519 시드 32바이트로 변환합니다(`python3-cryptography` 필요 \[추정: 이미지에 포함\]).
+- 계산식은 두 단계입니다. ① 마스터 키 = Scrypt(암호문구, salt = 'bp-deploy/v1/' + site.name, n = 2^17, r = 8, p = 1, 길이 32바이트). ② 항목 값 = HKDF-SHA256(마스터 키, salt = site.name, info = 'bp-deploy/v1/<항목명>'). 항목명 예: mariadb.super, redis.password, users\_auth.enc\_key, deploy\_ssh.ed25519. Scrypt는 일부러 느리고 메모리를 많이 쓰는 함수라서, 지문이나 유출된 값 하나를 들고 짧은 암호문구를 대입해 보는 공격을 어렵게 만듭니다(복사하기 쉬운 일반 열쇠 대신 복제가 어려운 특수 열쇠를 쓰는 것과 같습니다). 계산은 VM당 한 번, 1초 안팎입니다 \[추정: 이미지 사양에서 측정\].
+- HKDF 출력에서 비밀번호는 32자 영숫자로, `enc_key`는 64자 hex로, cluster-join용 SSH 키는 ed25519 시드 32바이트로 변환합니다(`python3-cryptography` 필요 \[추정: 이미지에 포함\]).
 - Users Auth RSA 키쌍과 `server.pem`은 암호문구로 만들 수 없으므로 cluster-join J40에서 컨트롤러가 만들어 다른 노드에 복사합니다. 인증서는 우선 자체 서명으로 만들고, 정식 인증서는 `bp-deploy install-cert`로 교체합니다.
-- seed ISO `secrets.yaml`에 값을 직접 적으면 그 값이 계산값보다 우선합니다.
+- seed ISO `secrets.input.yaml`에 값을 직접 적으면 그 값이 계산값보다 우선합니다.
 - `enc_key`는 바꿀 수 없으므로 **암호문구는 사이트 문서에 보관해야** 합니다. 잃어버리면 노드 추가 시 같은 값을 만들 수 없습니다.
 - OVF 속성은 vCenter와 VM 설정에 남습니다. cluster-join이 끝나면 README 절차에 따라 vApp 옵션에서 암호문구 값을 지우게 합니다.
 
 #### 사이트 지문으로 VM 간 입력 불일치 잡기
 
-각 VM에서 따로 입력하므로, 한 VM에서만 IP를 잘못 치는 일이 생길 수 있습니다. first-boot F05는 변환된 `answer.yaml`에서 노드별 값(`bp.hostname`, `bp.ip` 등)을 뺀 사이트 공통 부분과 암호문구 해시로 **사이트 지문**(SHA-256 앞 8자리)을 만들어 콘솔과 `report.json`에 남깁니다. cluster-join J00은 모든 노드의 지문이 같은지 확인하고, 다르면 어느 노드가 다른지와 다른 필드를 보여 주고 멈춥니다(V-23).
+각 VM에서 따로 입력하므로, 한 VM에서만 IP를 잘못 치는 일이 생길 수 있습니다. first-boot F05는 변환된 `answer.yaml`에서 노드별 값(`bp.hostname`, `bp.ip` 등)을 뺀 사이트 공통 부분과 **마스터 키로 사이트 지문(HMAC-SHA256(마스터 키, 'fingerprint' + 공통 부분)의** 앞 8자리)을 만들어 콘솔과 `report.json`에 남깁니다. cluster-join J00은 모든 노드의 지문이 같은지 확인하고, 다르면 어느 노드가 다른지와 다른 필드를 보여 주고 멈춥니다(V-23).
 
 #### KVM과 사전 준비용: `bp-deploy-client`
 
@@ -593,7 +612,7 @@ Ansible은 Windows에서 제어 노드로 돌지 않으므로 exe 안에서 Ansi
 
 1. 연결 확인: ESXi 단독 또는 vCenter에 로그인(pyVmomi), 데이터센터·클러스터·호스트·데이터스토어·포트그룹 목록 조회.
 2. 배포: OVA를 `ImportVApp` + HttpNfcLease로 업로드합니다. 이때 배포 옵션(토폴로지 + 슬롯)과 OVF 속성 값(범주 1\~5)을 함께 넘기므로, vCenter 마법사에서 손으로 칠 값을 exe가 대신 채웁니다.
-3. VM마다: vCPU·메모리 변경, 데이터 디스크 추가 후 전원 켜기.
+3. VM마다: vCPU·메모리 변경, 데이터 디스크 추가 후 전원 켜기. ESXi 단독(vCenter 없음)이면 OVF 속성이 VM에 전달되지 않으므로, 전원 켜기 전에 VM별 seed ISO를 데이터스토어에 올려 CD-ROM에 연결하거나 extraConfig에 guestinfo.bp.\* 키를 써 넣습니다 \[환경 확인 필요\].
 4. ESXi SSH는 쓰지 않습니다. OVA 배포와 VM 설정은 API로 하는 것이 공식 방식이고 ESXi 무료 버전 제약도 피할 수 있습니다 \[추정: 대상 ESXi 라이선스의 API 쓰기 허용 여부 확인\].
 
 ### 화면 흐름 (SDM Client 방식)
@@ -608,14 +627,14 @@ Ansible은 Windows에서 제어 노드로 돌지 않으므로 exe 안에서 Ansi
 | 6 | 공통 네트워크·시간 | 게이트웨이, DNS, NTP, 시간대, 도메인, VIP, 외부 접속 이름 |
 | 7 | 보안 | 사이트 암호문구 + 확인 |
 | 8 | 선택 기능 | Elasticsearch, monit, Mongo 인증, SNMP 출발지 |
-| 9 | 검토 | V-xx 검증 결과, 하이퍼바이저 자원 충분 여부, 사이트 지문, 만들어질 VM 요약. ERROR가 있으면 \[배포\] 버튼 비활성 |
+| 9 | 검토 | V-xx 검증 결과, 하이퍼바이저 자원 충분 여부, 호스트 CPU의 AVX 지원(MongoDB 5.0 이상 필요, 없으면 WARN), 사이트 지문, 만들어질 VM 요약. ERROR가 있으면 \[배포\] 버튼 비활성 |
 | 10 | 배포 진행 | VM별 진행 막대: 디스크 생성 → 전원 켜기 → first-boot 단계(F00\~F90) → 완료. 실패하면 단계·오류·다음 할 일 표시, \[재시도\] |
 | 11 | 클러스터 구성 | 모든 VM 완료 시 컨트롤러에 SSH로 `bp-cluster-join` 실행, 로그 실시간 표시 |
 | 12 | H&C 등록 | J70 체크리스트를 화면과 파일로 보여 주고, 사람이 Service Provider에서 등록한 뒤 \[등록 완료\] → J80, J90 실행 |
 
 ### 배포 이후 VM 접속
 
-VM에 SSH로 접속하는 키는 사이트 암호문구에서 계산되는 `deploy_ssh` 키(5장)를 그대로 씁니다. exe도 같은 암호문구로 같은 키를 계산하므로, VM에 비밀번호 로그인을 열지 않아도 됩니다. first-boot가 끝나기 전에는 VM 콘솔 대신 하이퍼바이저 API(KVM은 `virsh domifaddr`·시리얼 로그, VMware는 VMware Tools 상태)로 진행을 봅니다 \[추정: first-boot 단계 상태를 guestinfo·시리얼 콘솔로 내보내는 방식은 구현 시 결정\].
+VM에 SSH로 접속하는 키는 사이트 암호문구에서 계산되는 `deploy_ssh` 키('사이트 암호문구' 절)를 그대로 씁니다. exe도 같은 암호문구로 같은 Scrypt + HKDF 계산을 해서 같은 키를 얻으므로, VM에 비밀번호 로그인을 열지 않아도 됩니다. first-boot가 끝나기 전에는 VM 콘솔 대신 하이퍼바이저 API(KVM은 `virsh domifaddr`·시리얼 로그, VMware는 VMware Tools 상태)로 진행을 봅니다 \[추정: first-boot 단계 상태를 guestinfo·시리얼 콘솔로 내보내는 방식은 구현 시 결정\].
 
 ### 보안 규칙
 
@@ -696,7 +715,7 @@ VM에 SSH로 접속하는 키는 사이트 암호문구에서 계산되는 `depl
 | --- | --- | --- |
 | 단계 | F00, F05, 증설 입력 확인 | F10\~F90, J00\~J90, B20\~B80 |
 | 하는 일 | 입력 수집, OVF 변환, 비밀값 계산, V-xx 검증, inventory 생성 | 설정 파일, 패키지, 서비스, DB 계정·복제, 방화벽 |
-| 출력 | `/etc/bp-deploy/inventory.yml`, `group_vars/`, `host_vars/`, `secrets.yml`(0600) | 단계 상태 JSON, `report.json`, 로그 |
+| 출력 | `/etc/bp-deploy/inventory.yml`, `group_vars/`, `host_vars/`, ansible-`secrets.yml`(0600) | 단계 상태 JSON, `report.json`, 로그 |
 | 실패 시 종료 코드 | 2, 3, 6 | 4, 5, 7, 8 (진입점이 콜백 결과를 보고 변환) |
 
 **firstboot.yml 골격** (각 VM에서 `-c local`로 실행. `when` 조건은 아래 F 표의 적용 대상을 그대로 옮긴다)
@@ -706,7 +725,7 @@ VM에 SSH로 접속하는 키는 사이트 암호문구에서 계산되는 `depl
   connection: local
   gather_facts: true
   vars_files:
-    - /etc/bp-deploy/secrets.yml          # Python이 계산한 비밀값, 0600
+    - /etc/bp-deploy/ansible-secrets.yml          # Python이 계산한 비밀값, 0600
   roles:
     - { role: bp_identity,   tags: [F10] }   # 호스트명, /etc/hosts
     - { role: bp_network,    tags: [F15] }   # nmcli, 첫 이더넷 장치
@@ -731,7 +750,7 @@ VM에 SSH로 접속하는 키는 사이트 암호문구에서 계산되는 `depl
 - 위치 그룹: `config_db_master`, `config_db_slave`, `reporting_db_master`, `reporting_db_slave`, `mongo_members`, `mongo_arbiter`, `redis_master`, `redis_replica`, `sentinels`, `config_servers`, `users_auth`, `web`, `rtp`, `screen`, `elastic`.
 - 클러스터 그룹(schema v2): `cluster_<name>`. cluster-join은 `--limit cluster_<name>`으로 클러스터 하나씩 처리한다.
 - `host_vars/<node>.yml`: `bp_roles`(역할 목록), `bp_ip`, `mariadb_server_id`, `mongo_priority`, `vrrp_priority`.
-- `group_vars/all.yml`: 사이트 공통값(도메인, NTP, DNS, BP 버전, 사이트 지문). 비밀값은 group\_vars·host\_vars에 쓰지 않고 `secrets.yml`(0600)로만 넘긴다.
+- `group_vars/all.yml`: 사이트 공통값(도메인, NTP, DNS, BP 버전, 사이트 지문). 비밀값은 group\_vars·host\_vars에 쓰지 않고 ansible-`secrets.yml`(0600)로만 넘긴다.
 
 **role 작성 계약**
 
@@ -744,25 +763,25 @@ VM에 SSH로 접속하는 키는 사이트 암호문구에서 계산되는 `depl
 | ID | 이름 | 대상 | 하는 일 | 확인 |
 | --- | --- | --- | --- | --- |
 | F00 | inputs | 전체 | 잠금, seed ISO·OVF에서 입력 수집, `/etc/bp-deploy/`에 저장 | 세 입력 모두 존재 |
-| F05 | validate | 전체 | V-01\~V-22 전부 실행 | ERROR 0건 |
-| F10 | identity | 전체 | `hostnamectl set-hostname`, machine-id 재생성(`systemd-machine-id-setup`), `ssh-keygen -A`, `/etc/hosts`에 전체 호스트 기록(자기 이름은 실제 IP) | `getent hosts <자기 이름>`이 127.0.0.1이 아님 |
+| F05 | validate | 전체 | V-01\~V-32 중 이 노드에 해당하는 규칙 실행, CPU에 avx 플래그가 없으면 WARN(MongoDB 5.0 이상은 AVX 필요) | ERROR 0건 |
+| F10 | identity | 전체 | `hostnamectl set-hostname`, machine-id가 비어 있지 않은지 확인(봉인 때 비운 파일은 systemd가 첫 부팅에 이미 새로 만듬. 비어 있을 때만 `systemd-machine-id-setup`), `ssh-keygen -A`, `/etc/hosts`에 전체 호스트 기록(자기 이름은 실제 IP) | `getent hosts <자기 이름>`이 127.0.0.1이 아님 |
 | F15 | network | 전체 | `nmcli`로 고정 IP 프로파일 생성, DNS 설정 | 게이트웨이 ping(실패는 WARN) |
 | F20 | time | 전체 | timezone, `chrony.conf`, chronyd enable | `chronyc tracking` 동기화(5분 대기, 실패는 WARN. J00에서 ERROR로 재확인) |
 | F25 | os-tuning | 전체 | sysctl 재적용, `rtp`면 limits 확인, `/usr/tmp` 존재 | `sysctl -n` 값 일치 |
 | F30 | firewall | 전체 | iptables 규칙 렌더링 → `iptables-restore --test` → 적용 → 저장, 서비스 enable | 규칙 수 일치 |
-| F35 | storage | `rtp`, `screen` | `hosts[].volumes`가 있으면 audio·screens 디렉터리를 옮기고 심볼릭 링크, `spuser` 쓰기 권한 | 링크·권한 |
-| F40 | bp-config | 전체 | `Configuration.cfg`, `cfgserver.cfg`, `webservers.cfg`, `server.pem` 렌더링 | 파일 해시 |
-| F45 | mariadb | `config-db`, `reporting-db` | `server.cnf` 렌더링(server-id = 10 + hosts 순번), 시작, root 비밀번호, 익명 사용자·test DB 삭제, `super`·`readerwriter`·`replicator` 생성(가이드 권한 그대로), tz 테이블 로드, 재시작 | 세 계정 로그인 성공, `@@server_id` 일치 |
+| F35 | storage | `rtp`, `screen`, `config-db`, `reporting-db`, `mongo` | `hosts[].volumes`가 있으면 데이터 디스크를 /data에 마운트하고, 이 VM 역할의 경로(mysql, mongo, audio, screens)를 /data 아래 하위 디렉터리로 bind mount(서비스 시작 전에만. 한 VM에 여러 역할이면 디스크 하나를 나눠 씀), `spuser` 쓰기 권한 | 링크·권한 |
+| F40 | bp-config | 전체 | `Configuration.cfg`, `cfgserver.cfg`, `webservers.cfg``  렌더링. server.pem은 secrets에 있으면 그대로 쓰고, 없으면(암호문구 경로) 임시 자체 서명 인증서를 만든 뒤 J40에서 모든 노드 공통 인증서로 교체 ` | 파일 해시 |
+| F45 | mariadb | `config-db`, `reporting-db` | `server.cnf` 렌더링(server-id = 10 + hosts 순번), /var/lib/mysql이 비어 있으면 mariadb-install-db --user=mysql --datadir=/var/lib/mysql 실행, 시작, root 비밀번호, 익명 사용자·test DB 삭제, `super`·`readerwriter`·`replicator` 생성(가이드 권한 그대로), tz 테이블 로드, 재시작 | 세 계정 로그인 성공, `@@server_id` 일치 |
 | F50 | mongo | `mongo` | `mongod.conf`(bind 전체, wiredTiger, `replSetName`), 인증 시 keyfile, 시작 | 27017 응답. **rs.initiate는 하지 않음** |
-| F55 | redis | `redis`, `sentinel` | conf·acl 렌더링, 시작(replica는 master를 스스로 재시도) | 로컬 `PING` |
-| F60 | users-auth | `users-auth` | `users-auth.cfg`, 키 파일 작성. **시작은 J40** | 파일 존재 |
+| F55 | redis | `redis`, `sentinel` | conf·acl은 파일이 없을 때만 렌더링(force: false), 시작(replica는 master를 스스로 재시도). 파일이 이미 있으면 redis-cli CONFIG GET으로 값만 확인하고 다르면 CONFIG SET + CONFIG REWRITE. 템플릿 필수 키(가이드 Redis 절): redis.conf에 masteruser·masterauth, replica-announce-ip \<hostname>, replica만 replicaof \<master> 6379. sentinel.conf에 sentinel monitor, sentinel auth-user·auth-pass, sentinel-user·sentinel-pass, sentinel resolve-hostnames yes, sentinel announce-hostnames yes | 로컬 `PING` |
+| F60 | users-auth | `users-auth` | `users-auth.cfg`, 키 파일 작성(secrets에 키가 있을 때만, chown spuser:spuser, chmod 600). 암호문구 경로에서는 키가 없어도 실패하지 않고 J40이 만들어 배포. **시작은 J40** | 파일 존재 |
 | F65 | web | `web`, `vrrp` | nginx conf·upstream 렌더링, `nginx -t`, keepalived conf | `nginx -t` 성공 |
 | F70 | elastic | `elastic` | `elasticsearch.yml` 렌더링, enable | 선택 역할 |
 | F75 | bp-autostart | 전체 | 역할이 없는 호스트에서 `configserver`, `webportal`, `webagentdesktop`, `clientweb` 자동 시작 해제 | `systemctl is-enabled` |
 | F80 | db-create | `config_db.master` (single은 그 1대) | `/usr/lib/servicepattern/setup/dbCreate.sh` 실행 | `sp_config` DB 존재 |
 | F90 | finalize | 전체 | report 작성, 상태 `done`, `bp-firstboot.service` disable, 콘솔 배너, 재부팅 |  |
 
-`single` 모드는 F90 후 재부팅되면 `bp-cluster-join --local`이 자동으로 한 번 실행되어 J40, J50, J60, J70만 수행합니다.
+`single` 모드는 F90 후 재부팅되면 `bp-cluster-join`-local.service(Type=oneshot, After=network-online.target bp-firstboot.service, ConditionPathExists=!/var/lib/bp-deploy/state/J90.json, F90이 enable)가 bp-cluster-join --local을 자동으로 한 번 실행해 J40, J50, J60, J70만 수행합니다.
 
 ### cluster-join 단계 (`bp-cluster-join`, 컨트롤러 1대)
 
@@ -771,18 +790,18 @@ VM에 SSH로 접속하는 키는 사이트 암호문구에서 계산되는 `depl
 | ID | 이름 | 하는 일 | 확인 |
 | --- | --- | --- | --- |
 | J00 | preflight | 모든 노드 SSH 접속, first-boot 상태 `done`, BP 버전 동일, 시간 오차 1초 미만, 이름 해석 확인 | 하나라도 실패하면 중단(코드 6) |
-| J10 | config-db-repl | 가이드 Config DB 복제 4\~9단계: Config Server·Portal 중지 → master에서 `mysqldump --single-transaction --master-data=2 --hex-blob --default-character-set=utf8 --databases sp_config sp_reporting` → slave에 복원 → slave의 `sp_config.data_availability`를 `STATE='SLAVE'`로 → 덤프 헤더의 파일·위치로 `CHANGE MASTER TO ... MASTER_USER='replicator'` → `START SLAVE` | `Slave_IO_Running=Yes`, `Slave_SQL_Running=Yes`, `Seconds_Behind_Master`가 NULL 아님 |
-| J15 | reporting-db-repl | Reporting DB가 Config DB와 다른 호스트일 때만. 새 설치라 테넌트 DB가 아직 없으므로, master의 현재 위치(`SHOW MASTER STATUS`)로 바로 복제를 건다 \[추정\] | J10과 같음 |
-| J20 | mongo-rs | `members[0]`에서 `rs.initiate()`, `rs.add(members[1])`, `rs.addArb(arbiter)` | `rs.status()`에 PRIMARY 1, SECONDARY 1, ARBITER 1 (30초 내 수렴, 최대 120초 대기) |
+| J10 | config-db-repl | 가이드 Config DB 복제 4\~9단계: Config Server·Portal 중지 → master에서 `mysqldump --single-transaction --master-data=2 --hex-blob --default-character-set=utf8 --databases sp_config sp_reporting` → slave에 복원 → slave의 `sp_config.data_availability`를 `STATE='SLAVE'`, DATE\_MASTER='2011-01-01 00:00:00'으로(가이드 SQL 그대로) → 덤프 헤더의 파일·위치로 `CHANGE MASTER TO ... MASTER_USER='replicator'` → `START SLAVE` | `Slave_IO_Running=Yes`, `Slave_SQL_Running=Yes`, `Seconds_Behind_Master`가 NULL 아님 |
+| J15 | reporting-db-repl | Reporting DB가 Config DB와 다른 호스트일 때만. 같은 호스트면 sp\_reporting이 이미 J10 덤프에 들어 있으므로 skip. 새 설치라 테넌트 DB가 아직 없으므로, master의 현재 위치(`SHOW MASTER STATUS`)로 바로 복제를 건다 \[추정\] | J10과 같음 |
+| J20 | mongo-rs | `members[0]`에서 `rs.initiate()``  → rs.add(members[1]) → db.adminCommand({setDefaultRWConcern: 1, defaultWriteConcern: {w: 1}}) → rs.addArb(arbiter) 순서(Mongo 5.0 이상은 기본 write concern을 먼저 정하지 않으면 arbiter 추가가 거부됨). mongo.auth_enabled이면 이어서 localhost 예외로 bpadmin(root)과 super(clusterMonitor) 사용자를 만들고, 이미 있으면 건너뜀 ` | `rs.status()`에 PRIMARY 1, SECONDARY 1, ARBITER 1 (30초 내 수렴, 최대 120초 대기) |
 | J30 | redis-ha | 재시작 없이 상태 확인 | master `INFO replication`: `role:master`, `connected_slaves:1`; `sentinel masters` flags가 `master`만; sentinel 3대 |
-| J40 | users-auth | `users_auth` 호스트에서 `systemctl enable --now users-auth` | TCP 45390 수신, 로그에 오류 없음 |
+| J40 | users-auth | 암호문구 경로면 먼저 Users Auth 키쌍과 모든 노드 공통 server.pem을 만들어 해당 노드에 배포(F40 임시 인증서 교체, chown spuser:spuser, chmod 600) → `users_auth` 호스트에서 `systemctl enable --now users-auth` | TCP 45390 수신, 로그에 오류 없음 |
 | J50 | bp-start | Config Server를 `config_servers` 순서로 시작 → Portal Web Server 재시작(Redis 설정 반영) → 나머지 호스트 `sp_servers.sh restart` | Config Server TCP 45000 수신 |
 | J60 | web-start | nginx, keepalived 시작 | VIP가 한 대에만 있음, `https://<public_hostname>/agentdesktop` 응답 |
 | J70 | hc-checklist | H&C 등록 체크리스트 생성·출력 후 **멈춤**(상태 `waiting_operator`) |  |
 | J80 | post-verify | `--confirm hc`로 재개. 복제 상태 재확인, 웹 URL 응답, 보고서 작성 |  |
 | J90 | finalize | report.json, 선택적으로 `purge-secrets` |  |
 
-**H&C 체크리스트**(`/var/lib/bp-deploy/hc-checklist.md`)에는 호스트마다 다음을 적습니다: `Add host`(Internal host name = `hosts[].name`) → `Bring into service` → 켤 컴포넌트 목록(`bp_components`) → Config Server·Portal이 없는 호스트는 `Mark as Disabled`. 이어서 Users Auth 활성화, Redis Master 1대·Sentinel 전부 Up 확인, `elastic`이 있으면 Full Text Search 설정을 적습니다.
+**H&C 체크리스트**(`/var/lib/bp-deploy/hc-checklist.md`)에는 호스트마다 다음을 적습니다: `Add host`(Internal host name = `hosts[].name`) → `Bring into service` → 켤 컴포넌트 목록(`bp_components`) → Config Server·Portal이 없는 호스트는 `Mark as Disabled`. 이어서 Users Auth 활성화(테넌트 Advanced 옵션에 {"use\_new\_authentication": true}), Redis Master 1대·Sentinel 전부 Up 확인, `elastic`이 있으면 Full Text Search 설정을 적습니다.
 
 가이드 설치 순서에서는 호스트 등록(4단계)이 복제(10단계)보다 앞입니다. 이 설계는 복제를 먼저 끝내고 등록을 마지막에 하는데, 새 설치에서는 순서를 바꿔도 문제가 없을 것으로 봅니다 \[추정: 랩 테스트 T-07로 확인\].
 
@@ -800,6 +819,7 @@ VM에 SSH로 접속하는 키는 사이트 암호문구에서 계산되는 `depl
 ### 멱등성 (다시 돌려도 같은 결과)
 
 - 설정 파일은 `template` 모듈(`backup: yes`)로만 쓴다. 내용이 같으면 손대지 않고(changed=false), 다르면 원본을 백업한 뒤 원자적으로 바꾼다. 실제로 바뀐 경우에만 handler가 서비스를 재시작한다.
+- 예외: redis.conf와 sentinel.conf는 서비스가 실행 중에 스스로 고쳐 씁니다(Sentinel은 장애 조치 때 master 주소와 known-replica를, Redis는 replicaof를 기록). template로 매번 덮어쓰면 장애 조치 결과를 되돌리고 매번 changed가 납니다. 그래서 이 두 파일은 처음 만들 때만 template(force: false)으로 쓰고, 그 뒤에는 redis-cli CONFIG GET/SET과 SENTINEL SET으로 필요한 값만 확인하고 맞춥니다. T-10, T-19의 'changed 0건, mtime 변화 없음' 검사에서도 두 파일은 뺍니다. 비유하면, 공장에서 처음 한 번 맞춰 주는 시계 설정은 template, 그 뒤 시계가 스스로 맞추는 시간은 건드리지 않는 것입니다.
 - 패키지·서비스·사용자는 `dnf`, `systemd`, `user` 모듈로 원하는 상태만 선언한다.
 - DB 계정은 `community.mysql.mysql_user`, 복제 상태는 `community.mysql.mysql_replication`(mode: getreplica)으로 확인해 이미 정상이면 J10을 건너뛴다. Mongo는 `community.mongodb.mongodb_replicaset`이 이미 원하는 멤버 구성이면 아무것도 하지 않는다.
 - 모듈이 없는 명령(`command`)은 반드시 `creates:`/`removes:` 또는 앞선 확인 task + `when`으로 감싸고 `changed_when`을 적는다. ansible-lint가 이를 검사한다.
@@ -852,25 +872,36 @@ VM에 SSH로 접속하는 키는 사이트 암호문구에서 계산되는 `depl
 
 서버별 설정은 각 VM이 스스로 끝내고, 서로를 알아야 하는 연결만 마지막에 컨트롤러가 한 번에 처리합니다.
 
+다이어그램이 보이지 않는 곳(markdown 내보내기, Claude Code의 docs/design.md)을 위한 같은 흐름의 텍스트 버전:
+
+```mermaid
+flowchart LR
+  B[골든 이미지 빌드 B00~B90<br/>KVM 1회 → qcow2·OVA] --> D[VM 배포<br/>이미지 + 배포 옵션 + 입력]
+  D --> F[first-boot F00~F90<br/>각 VM이 스스로 설정]
+  F --> J[cluster-join J00~J60<br/>컨트롤러가 복제·클러스터 연결]
+  J --> H[J70 H&C 체크리스트<br/>사람이 Service Provider에서 등록]
+  H --> E[J80·J90 확인과 정리]
+```
+
 ## 테스트 계획과 Sonnet 개발 지시사항
 
 ### 테스트 계획
 
 | ID | 종류 | 내용 | 통과 기준 |
 | --- | --- | --- | --- |
-| T-01 | 단위 | V-01\~V-26 규칙마다 통과·실패 fixture 1개씩 (`tests/fixtures/`) | 모든 규칙이 기대한 ID로 실패를 보고 |
-| T-02 | 단위 | 템플릿 골든 테스트: `answer-single`, `answer-ha-min`, `ha10-min` 입력으로 노드별 렌더링 결과를 `tests/golden/`과 비교 | diff 없음 |
-| T-03 | 단위 | `derive.py`: 같은 암호문구·사이트명이면 같은 값, 하나라도 다르면 다른 값. 사이트 지문이 노드별 필드에 영향받지 않음 |  |
+| T-01 | 단위 | V-01\~V-32 규칙마다 통과·실패 fixture 1개씩 (`tests/fixtures/`) | 모든 규칙이 기대한 ID로 실패를 보고 |
+| T-02 | 단위 | 템플릿 골든 테스트: `answer-single`, `answer-ha`6-lab, answer-`ha10-min` 입력으로 노드별 렌더링 결과를 `tests/golden/`과 비교 | diff 없음 |
+| T-03 | 단위 | `derive.py`: 같은 암호문구·사이트명이면 같은 값, 하나라도 다르면 다른 값. 사이트 지문이 노드별 필드에 영향받지 않음. 고정 테스트 벡터(암호문구·사이트명 → 마스터 키·항목 값·지문)와 일치 |  |
 | T-04 | 단위 | `ovf.py`: 샘플 `ovfEnv` XML(VMware 형식) → `answer.yaml` 변환 | 기대 YAML과 일치 |
 | T-05 | 단위 | `no_log·bp_state 콜백 마스킹: 비밀값이 로그·ansible 출력·report.json`에 남지 않음 | 로그 grep 결과 0건 |
 | T-06 | 통합(KVM) | `single` 1대 배포 → first-boot → 자동 join | Service Provider·Agent Desktop 로그인, 내선 8001 안내멘트 (설치 가이드 "로그인 확인") |
 | T-07 | 통합(KVM) | `ha`6-lab 6대 배포 → join → H&C 등록 | Config DB Master/Slave 표시, Mongo PRIMARY·SECONDARY·ARBITER, Redis Master 1·Sentinel 전부 Up, Users Auth Running, RTP 2대 Running |
 | T-08 | 장애 주입 | 한 VM의 슬롯 IP를 다르게 입력 | J00이 V-23으로 멈추고 해당 노드·필드를 보고 |
 | T-09 | 장애 주입 | db2를 늦게 켬 | J00이 기다렸다가 진행, 30분 초과 시 코드 6 |
-| T-10 | 멱등성 | first-boot와 cluster-join을 성공 후 다시 실행 | 모든 단계 skip, 설정 파일 mtime 변화 없음 |
+| T-10 | 멱등성 | first-boot와 cluster-join을 성공 후 다시 실행 | 모든 단계 skip, 설정 파일 mtime 변화 없음(redis.conf·sentinel.conf 제외) |
 | T-11 | 멱등성 | F45 도중 VM 강제 종료 후 재부팅 | 실패 단계부터 이어서 성공 |
 | T-12 | 통합(VMware) | OVA를 vCenter 마법사로 배포 (`ha6-lab` 중 1대 이상) | 마법사에 배포 옵션·범주 1\~5가 보이고, VM 안에서 값이 정확히 읽힘 |
-| T-13 | 이미지 | 봉인한 이미지 2개를 동시에 부팅 | machine-id, SSH host key, MariaDB `server_uuid` 모두 서로 다름 |
+| T-13 | 이미지 | 봉인한 이미지 2개를 동시에 부팅 | machine-id, SSH host key, MariaDB `@@server_id 모두 서로 다름(MariaDB에는 server_uuid가 없으므로 server_id로 확인)` |
 | T-14 | 페일오버 | Config DB master VM 정지 | Config Server가 slave를 master로 선출 (가이드 Config DB 복제 주의사항과 같은 동작) |
 
 ### Sonnet 개발 지시사항
@@ -900,7 +931,7 @@ VM에 SSH로 접속하는 키는 사이트 암호문구에서 계산되는 `depl
 - Python 입력 도구는 Python 3.9 표준 라이브러리 + PyYAML + Jinja2 + cryptography만 쓴다. 서버 설정을 바꾸는 코드는 Python에 두지 않는다.
 - 모듈이 있는 작업은 모듈로 한다. `command`는 모듈이 없을 때만 쓰고 `creates`/`removes` 또는 `changed_when`을 반드시 붙인다. `shell`은 파이프가 꼭 필요할 때만 쓴다.
 - 설정 파일은 `template` 모듈(`backup: yes`, mode 지정)로만 쓴다. `lineinfile`은 BP RPM이 설치한 파일의 키 하나만 바꿀 때 쓴다.
-- 비밀값을 다루는 task는 모두 `no_log: true`. 비밀값은 `secrets.yml`(0600) 변수로만 받는다.
+- 비밀값을 다루는 task는 모두 `no_log: true`. 비밀값은 `ansible-secrets.yml(0600) 변수로만 받는다. 이름이 비슷한 두 파일을 헷갈리지 않게: secrets.input.yaml은 사람이 넣는 입력(선택), ansible-secrets.yml은 Python(F05)이 입력과 암호문구를 합쳐 Ansible에 넘기는 결과`다.
 - 모든 task에 영어 name을 붙이고, 태그는 단계 ID(F45, J10 등)를 쓴다.
 - 이 문서에 없는 BP 설정 키나 서비스 이름을 새로 만들지 않는다. 필요하면 # TODO(BP 확인) 주석과 함께 catalog에 상수로 두고 README의 확인 목록에 추가한다.
 - &#91;추정\] 표시 항목은 catalog 상수나 role defaults 변수로 분리해, BP 확인 후 코드 수정 없이 바꿀 수 있게 한다.
@@ -909,11 +940,9 @@ VM에 SSH로 접속하는 키는 사이트 암호문구에서 계산되는 `depl
 - ansible-lint(production 프로파일)와 yamllint 경고 0건.
 - 완료 기준: T-01\~T-05와 T-19 자동 테스트 통과, T-06·T-07 랩 통과, bp-validate examples/\*.yaml이 ERROR 0건.
 
-**완료 기준**: T-01\~T-05 자동 테스트 통과, T-06·T-07 랩 통과, `bp-validate examples/*.yaml`이 ERROR 0건.
-
 ## 골든 이미지 제작 (OVA·qcow2)
 
-골든 이미지는 **KVM에서 한 번 만들고, 같은 디스크를 qcow2와 OVA 두 형식으로 내보냅니다.** 플랫폼마다 따로 만들면 두 이미지의 패키지 버전이 조금씩 어긋나기 쉽습니다. 비유하면 원본 금형은 하나만 두고 거기서 찍어 낸 제품을 두 가지 상자에 담는 방식입니다. 이 장은 2장 "사전 조건"의 빌드 단계를 실제 제작 파이프라인으로 구체화한 것입니다.
+골든 이미지는 **KVM에서 한 번 만들고, 같은 디스크를 qcow2와 OVA 두 형식으로 내보냅니다.** 플랫폼마다 따로 만들면 두 이미지의 패키지 버전이 조금씩 어긋나기 쉽습니다. 비유하면 원본 금형은 하나만 두고 거기서 찍어 낸 제품을 두 가지 상자에 담는 방식입니다. 이 장은 '사전 조건과 골든 이미지 빌드' 장의 빌드 단계를 실제 제작 파이프라인으로 구체화한 것입니다.
 
 ### 제작 흐름
 
@@ -921,23 +950,23 @@ VM에 SSH로 접속하는 키는 사이트 암호문구에서 계산되는 `depl
 | --- | --- | --- | --- |
 | 준비 | B00 | `build.yaml` 작성: BP 버전, RPM 경로(core, web, Users Auth, 선택 List API), 선택 패키지(Elasticsearch, InfluxDB, FFmpeg, monit), 저장소 모드(online, offline) | `bp-image-build --check build.yaml` 통과 |
 | OS 설치 | B10 | KVM에서 빌드 VM 생성(4 vCPU, 8GB, 디스크 50GB, BIOS 부팅 \[추정: OVA 호환성\]), OL 9.6 이상 ISO + kickstart(`packaging/ks/bp-ol9.ks`)로 무인 설치 | 설치 완료 후 SSH 접속 가능 |
-| OS 기본 | B20 | `dnf -y update`, 재부팅, RHCK 기본 커널, SELinux 비활성, firewalld mask, chrony, `open-vm-tools`와 `qemu-guest-agent` 둘 다 설치 | `uname -r`에 `uek` 없음, `getenforce` = Disabled |
+| OS 기본 | B20 | `dnf -y update`, 재부팅, RHCK 기본 커널, SELinux 비활성, firewalld mask, chrony, `open-vm-tools`와 `qemu-guest-agent` 둘 다 설치, dracut-config-generic 설치 후 dracut -f --regenerate-all | `uname -r`에 `uek` 없음, `getenforce` = Disabled |
 | 튜닝 | B30 | sysctl(`/etc/sysctl.d/90-bp.conf`), limits, core dump 경로, 폰트 | `sysctl -n` 값 일치 |
-| 서드파티 | B40 | Java 11, MariaDB 10.6, MongoDB, Redis 7, Nginx, keepalived, iptables-services, 선택 패키지 | `rpm -q` 버전 기록 |
+| 서드파티 | B40 | Java 11, MariaDB 10.6, MongoDB, Redis 7.2, Nginx, keepalived, iptables-services, 선택 패키지 | `rpm -q` 버전 기록 |
 | BP | B50 | BP RPM 설치, `bp-deploy` 도구 설치(ansible-core, 오프라인 컬렉션 번들 포함), `bp-firstboot.service` enable | `rpm -q servicepattern-core` |
 | 고정 | B60 | `dnf versionlock`으로 서드파티 버전 고정, offline 모드면 설치한 RPM을 `/opt/bp-repo`에 로컬 저장소로 보관 | `dnf versionlock list` |
-| 서비스 끔 | B70 | 2장 10단계의 모든 서비스 disable, `/etc/bp-image-release`(JSON: BP 버전, RPM 목록, 빌드 일시, 도구 버전) 기록 | `systemctl list-unit-files --state=enabled`에 BP·DB 서비스 없음 |
-| 봉인 | B80 | `bp-image-seal` 실행 후 종료 | 2장 봉인 표 항목이 모두 비어 있음 |
+| 서비스 끔 | B70 | '사전 조건과 골든 이미지 빌드' 장 10단계의 모든 서비스 disable, `/etc/bp-image-release`(JSON: BP 버전, RPM 목록, 빌드 일시, 도구 버전) 기록 | `systemctl list-unit-files --state=enabled`에 BP·DB 서비스 없음 |
+| 봉인 | B80 | `bp-image-seal` 실행 후 종료 | '사전 조건과 골든 이미지 빌드' 장의 봉인 표 항목이 모두 비어 있음 |
 | 내보내기 | B90 | 아래 "내보내기" 참고 | qcow2, OVA, SHA-256 파일 |
 
 B10\~B90 전체를 손으로 하지 않도록 **HashiCorp Packer(qemu 빌더)**로 묶는 것을 권장합니다. Packer가 VM 생성, kickstart 설치, `bp-image-build` 실행, 봉인, 종료까지 한 번에 하고, 내보내기 스크립트가 뒤를 잇습니다 \[추정: 도구 선택은 팀 표준에 맞게 조정\]. Packer를 쓰지 않으면 B10만 손으로 하고 B20\~B80은 `bp-image-build build.yaml` 한 번으로 실행합니다(내부적으로 image-build.yml, image-seal.yml playbook을 실행하므로 Packer의 ansible-local provisioner로도 그대로 호출할 수 있습니다).
 
 ### 한 이미지로 두 플랫폼을 지원하기 위한 조건
 
-- 드라이버: OL9 기본 커널에 virtio(KVM)와 vmxnet3·pvscsi(VMware) 드라이버가 모두 들어 있으므로 추가 작업이 없습니다 \[추정: T-12에서 확인\].
+- 드라이버: OL9 기본 커널에 virtio(KVM)와 vmxnet3·pvscsi(VMware) 드라이버 모듈이 모두 들어 있지만, 빌드한 하이퍼바이저(KVM)에 맞춘 host-only initramfs에는 vmw\_pvscsi·vmxnet3가 빠질 수 있습니다(KVM에서 만든 이미지를 VMware에서 띄우면 루트 디스크를 못 찾는 원인). 그래서 B20에서 dracut-config-generic을 설치하고(또는 /etc/dracut.conf.d/90-bp.conf에 add\_drivers+=' vmw\_pvscsi vmxnet3 virtio\_blk virtio\_scsi virtio\_net ') dracut -f --regenerate-all로 다시 만들며, 커널이 바뀌었으면 B70 봉인 직전에 한 번 더 실행합니다. 확인: lsinitrd | grep -E 'pvscsi|vmxnet3|virtio' \[T-12에서 확인\].
 - 게스트 도구: `open-vm-tools`(VMware에서 OVF 속성을 읽는 데 필요)와 `qemu-guest-agent`를 둘 다 설치합니다. 각자 자기 플랫폼에서만 동작합니다.
 - NIC 이름: KVM은 `ens3`, VMware는 `ens192`처럼 이름이 다르므로 이미지에 NIC 이름을 고정하지 않습니다. first-boot F15가 첫 번째 이더넷 장치를 찾아 설정합니다.
-- 디스크: OVA·qcow2에는 OS 디스크(50GB) 하나만 넣습니다. DB·RTP·화면 녹화용 데이터 디스크는 배포할 때 두 번째 디스크로 추가하고, first-boot F35가 비어 있는 두 번째 디스크를 찾아 역할 경로(`/var/lib/mysql`, `/var/lib/mongo`, `/usr/lib/servicepattern/audio`, `/usr/lib/servicepattern/screens`)에 마운트합니다.
+- 디스크: OVA·qcow2에는 OS 디스크(50GB) 하나만 넣습니다. DB·RTP·화면 녹화용 데이터 디스크는 배포할 때 두 번째 디스크로 추가하고, first-boot F35가 비어 있는 두 번째 디스크를 찾아 /data에 마운트하고 역할 경로(`/var/lib/mysql`, `/var/lib/mongo`, `/usr/lib/servicepattern/audio`, `/usr/lib/servicepattern/screens`)를 /data 아래 하위 디렉터리로 bind mount합니다. 데이터 디스크는 VM당 1개이고 같은 VM의 DB·녹음 역할은 그 디스크를 나눠 씁니다(성능을 나눠야 하면 hosts\[\].volumes에 경로별 디스크를 따로 적음).
 
 ### 내보내기
 
@@ -952,7 +981,7 @@ B10\~B90 전체를 손으로 하지 않도록 **HashiCorp Packer(qemu 빌더)**�
 1. `qemu-img convert -O vmdk -o subformat=streamOptimized build.qcow2 bp-<버전>-disk1.vmdk`
 2. `packaging/bp.ovf.j2`를 렌더링해 `bp-<버전>.ovf`를 만듭니다. 들어가는 내용:
    - `VirtualHardwareSection`: 기본 사양과 배포 옵션별 CPU·메모리(`ovf:configuration` 지정 Item), vmxnet3 NIC 1개, 디스크 1개
-   - `DeploymentOptionSection`: 5장 "배포 옵션 = 토폴로지 + 슬롯" 목록
+   - `DeploymentOptionSection`: '입력 전달' 장의 "배포 옵션 = 토폴로지 + 슬롯" 목록
    - `ProductSection`: OVF 속성과 범주 1\~5, `ovf:transport="com.vmware.guestInfo"`
    - `NetworkSection`: `Management` 1개
 3. SHA-256 manifest(`.mf`) 생성 후 `ovftool bp-<버전>.ovf bp-<버전>.ova`
@@ -964,7 +993,7 @@ B10\~B90 전체를 손으로 하지 않도록 **HashiCorp Packer(qemu 빌더)**�
 
 | 검사 | 기준 |
 | --- | --- |
-| 봉인 상태 | 이미지를 두 번 띄워 machine-id, SSH host key, MariaDB `server_uuid`가 서로 다름 (T-13) |
+| 봉인 상태 | 이미지를 두 번 띄워 machine-id, SSH host key, MariaDB `@@server_id가 노드별 값(10 + hosts 순번)으로` 서로 다름 (T-13) |
 | 서비스 상태 | 첫 부팅 직후 BP·DB 서비스가 하나도 떠 있지 않고 `bp-firstboot`만 실행 |
 | 1대 설치 | `single` 토폴로지로 배포해 로그인, 내선 8001 안내멘트까지 확인 (T-06) |
 | VMware 마법사 | vCenter에서 배포 옵션과 범주 1\~5가 보이고 값이 VM 안에 전달됨 (T-12) |
@@ -981,7 +1010,7 @@ B10\~B90 전체를 손으로 하지 않도록 **HashiCorp Packer(qemu 빌더)**�
 
 | 항목 | 개발기 동작 | 운영(HA)과 다른 점 |
 | --- | --- | --- |
-| 역할 | 4장의 모든 인프라 역할 + BP 프리셋 `all` | 서버 1대가 전부 맡음 |
+| 역할 | '역할 정의' 장의 모든 인프라 역할 + BP 프리셋 `all` | 서버 1대가 전부 맡음 |
 | Config DB | MariaDB 1개, 복제 없음, `read_only` 해제, `cfgserver.cfg`에 secondary(`*2`) 키 없음 | J10, J15 생략 |
 | Reporting DB | Config DB 사용 (가이드: 데모 테넌트는 Config MySQL을 히스토리컬 DB로 사용) | 별도 서버 없음 |
 | MongoDB | 1대 단일 멤버 replica set(`rs0`) \[추정: Elastic Sync 호환을 위해. BP 확인 필요\] | arbiter 없음 |
@@ -1021,12 +1050,14 @@ clusters:
     topology: ha16-max        # 또는 custom
     controller: c1-db1
     public_hostname: cc1.example.com
+    cluster_cidr: 10.0.6.0/24 # 클러스터마다 따로 (없으면 site.cluster_cidr)
     vip: {address: 10.0.6.100, virtual_router_id: 51}
     hosts: [...]              # 이 클러스터의 서버만
   - name: c2
     topology: ha16-max
     controller: c2-db1
     public_hostname: cc2.example.com
+    cluster_cidr: 10.0.7.0/24
     vip: {address: 10.0.7.100, virtual_router_id: 52}
     hosts: [...]
 ```
@@ -1085,9 +1116,9 @@ RTP, 상담원 연결 멀티플렉서 같은 서버를 운영 중에 추가하�
 | T-16 | `ha6-lab`에 RTP 1대를 `--add-node`로 증설 | 기존 서비스 재시작 없이 새 RTP가 H&C에서 Running |
 | T-17 | `clusters[]` 2개 응답 파일로 검증·렌더링 (단위) | 클러스터별 비밀값이 서로 다르고 V-29, V-30 동작 |
 | T-18 | 이미지 출고 전 검사 전체 | 위 "이미지 출고 전 검사" 표 모두 통과 |
-| T-19 | ansible-lint(production 프로파일), yamllint, role별 molecule 시나리오, firstboot.yml을 --check --diff로 두 번 실행 | 경고 0건, 두 번째 실행에서 changed 0건 |
+| T-19 | ansible-lint(production 프로파일), yamllint, role별 molecule 시나리오, firstboot.yml을 실제로 두 번 실행(--check가 아닌 실제 실행, 두 번째는 --diff로 변경 내용 표시) | 경고 0건, 두 번째 실행에서 changed 0건(redis.conf·sentinel.conf 제외) |
 | T-20 | Python이 없는 Windows PC에서 exe로 KVM 호스트에 ha6-lab 배포 (이미지 업로드부터 H&C 체크리스트까지) | T-07과 같은 결과, 손으로 친 명령 0개 |
-| T-21 | exe로 vCenter와 ESXi 단독 각각에 OVA 배포 | 배포 옵션·OVF 속성이 VM 안에서 정확히 읽힘(T-12 기준), 사양·데이터 디스크가 화면 값과 같음 |
+| T-21 | exe로 vCenter와 ESXi 단독 각각에 OVA 배포(ESXi 단독은 seed ISO 방식과 guestinfo.bp.\* 방식 둘 다) | 배포 옵션·OVF 속성이 VM 안에서 정확히 읽힘(T-12 기준), 사양·데이터 디스크가 화면 값과 같음 |
 | T-22 | 보안: 다른 PC에서 로컬 웹 접속 시도, 토큰 없는 요청, 로그·.bpproj에 비밀값 검색 | 접속 거부, 비밀값 0건 |
 | T-23 | ha6-lab 배포 중 4번째 VM에서 강제 실패 → "이번 배포 전체 정리". 같은 이름의 기존 VM 1대를 미리 만들어 둠 | 만든 자원만 삭제, 기존 VM은 남음 |
 | T-24 | 다른 BP 버전 이미지로 --add-node, db1·db2를 같은 호스트에 배치 | V-32로 멈춤, V-31 경고 표시 |
