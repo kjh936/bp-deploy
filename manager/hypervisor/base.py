@@ -1,0 +1,118 @@
+"""Hypervisor interface. Real KVM (paramiko) and VMware (pyVmomi) classes come in stage 2 and 3.
+
+Everything the deploy code needs from a hypervisor goes through this class, so tests use
+FakeHypervisor. Implementations must never log or return the password.
+"""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+KINDS = ("kvm", "esxi", "vcenter")
+
+
+@dataclass
+class HypervisorConfig:
+    id: str
+    kind: str  # kvm | esxi | vcenter
+    address: str
+    port: int
+    username: str
+    trusted_fingerprint: str | None = None
+
+
+@dataclass
+class ConnectionInfo:
+    """Result of test(). fingerprint is shown to the person on first connect."""
+
+    fingerprint: str
+    fingerprint_kind: str  # ssh | x509
+    version: str
+    free_disk_gb: float
+    free_memory_gb: float
+    standalone_esxi: bool = False
+    cpu_avx: bool | None = None
+
+
+@dataclass
+class VmSpec:
+    slot: str
+    hostname: str
+    vcpu: int
+    memory_gb: int
+    data_disk_gb: int
+    full_copy: bool
+    placement: dict[str, Any] = field(default_factory=dict)
+    image_ref: str = ""
+    seed_iso: bytes | None = None
+
+
+@dataclass
+class CreatedResource:
+    """One thing the hypervisor made. The manager writes it to deploy-ledger.json."""
+
+    kind: str  # vm | disk | seed_iso | image | drs_rule
+    name: str
+    ref: str  # id given by the hypervisor (deletion uses ref, never the name)
+    location: str
+
+
+ProgressFn = Callable[[int, str], None]
+
+
+class Hypervisor(ABC):
+    config: HypervisorConfig
+
+    @abstractmethod
+    def test(self) -> ConnectionInfo:
+        """Connect and read version, free resources and the host key / certificate fingerprint.
+
+        Raises ManagerError(code="hypervisor_unreachable") on failure. Reading the fingerprint
+        must work before trust is given; any other call needs the fingerprint to match
+        config.trusted_fingerprint.
+        """
+
+    @abstractmethod
+    def inventory(self) -> dict[str, Any]:
+        """{"hosts", "clusters", "datastores": [{"name", "free_gb"}], "networks", "pools"}"""
+
+    @abstractmethod
+    def has_image(self, target: str, sha256: str) -> bool:
+        """True if an image with this checksum already sits in the target pool or datastore."""
+
+    @abstractmethod
+    def upload_image(self, local_path: str, target: str, sha256: str, progress: ProgressFn) -> CreatedResource:
+        """Upload once and verify the SHA-256. Returns the resource for the ledger."""
+
+    @abstractmethod
+    def create_vm(self, spec: VmSpec, on_created: Callable[[CreatedResource], None]) -> str:
+        """Create disks and the VM and return the VM ref.
+
+        on_created is called for every resource right after it exists so the caller can keep
+        the ledger current (the caller writes state "creating" before and "created" after).
+        """
+
+    @abstractmethod
+    def power_on(self, ref: str) -> None: ...
+
+    @abstractmethod
+    def vm_stage(self, ref: str) -> str:
+        """pending | disk | power_on | firstboot | done | failed (hypervisor-side view only)."""
+
+    @abstractmethod
+    def vm_address(self, ref: str) -> str | None:
+        """IP seen by the hypervisor (virsh domifaddr, VMware Tools), or None."""
+
+    @abstractmethod
+    def delete_resource(self, kind: str, ref: str) -> None:
+        """Delete one resource found by ref. Called only for ledger entries after confirmation."""
+
+    def close(self) -> None:  # noqa: B027 - optional hook
+        """Release connections."""
+
+
+# (config, password, trusted fingerprint) -> Hypervisor. The password stays in memory only.
+HypervisorFactory = Callable[[HypervisorConfig, str | None], Hypervisor]
