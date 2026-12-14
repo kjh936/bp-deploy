@@ -101,3 +101,26 @@ def test_export_answer_has_no_secrets(client, project):
     r = client.get("/api/project/export/answer")
     assert r.status_code == 200 and PASSPHRASE not in r.text
     assert client.get("/api/project/export/nothing").status_code == 404
+
+
+def test_create_with_explicit_site_name(client, tmp_path):
+    r = client.post(
+        "/api/projects", json={"name": "ACME 서울", "folder": str(tmp_path / "p1"), "site_name": "acme-seoul"}
+    )
+    assert r.status_code == 201
+    assert r.json()["site_name"] == "acme-seoul" and "findings" not in r.json()
+
+
+def test_create_bad_explicit_site_name(client, tmp_path):
+    r = client.post("/api/projects", json={"name": "ok", "folder": str(tmp_path / "p2"), "site_name": "Bad_Name"})
+    assert r.status_code == 400 and r.json()["error"]["code"] == "bad_site_name"
+
+
+def test_create_underivable_site_name_gives_finding_and_fix(client, tmp_path):
+    r = client.post("/api/projects", json={"name": "ACME 서울", "folder": str(tmp_path / "p3")})
+    assert r.status_code == 201
+    body = r.json()
+    assert body["site_name"] == ""
+    assert body["findings"][0]["id"] == "bad_site_name" and body["findings"][0]["hint"]
+    r = client.put("/api/project", json={"site_name": "acme-seoul"})
+    assert r.status_code == 200 and r.json()["site_name"] == "acme-seoul"

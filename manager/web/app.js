@@ -145,12 +145,13 @@ const screens = [
   },
   async function commonScreen(root) {
     const c = state.project.common;
-    const f = { prefix: h("input", { type: "number", value: c.prefix ?? "" }), gateway: h("input", { value: c.gateway }), dns: h("input", { value: c.dns.join(", ") }), ntp: h("input", { value: c.ntp.join(", ") }),
+    const f = { site: h("input", { value: state.project.site_name || "" }), prefix: h("input", { type: "number", value: c.prefix ?? "" }), gateway: h("input", { value: c.gateway }), dns: h("input", { value: c.dns.join(", ") }), ntp: h("input", { value: c.ntp.join(", ") }),
       timezone: h("input", { value: c.timezone }), domain: h("input", { value: c.domain }), cidr: h("input", { value: c.cluster_cidr }), vip: h("input", { value: c.vip ? c.vip.address : "" }),
       vrid: h("input", { type: "number", value: c.vip ? c.vip.virtual_router_id : 51 }), pub: h("input", { value: c.public_hostname }) };
-    root.append(field("서브넷 접두어(예: 24)", f.prefix), field("게이트웨이", f.gateway), field("DNS (쉼표로 구분)", f.dns), field("NTP (쉼표로 구분)", f.ntp), field("시간대", f.timezone), field("도메인", f.domain),
+    root.append(field("사이트 이름", f.site, "소문자·숫자·하이픈만 쓰고 모든 VM에 같은 값이 들어갑니다. 비밀값 계산에 쓰이므로 배포 후에는 바꾸지 마세요."), field("서브넷 접두어(예: 24)", f.prefix), field("게이트웨이", f.gateway), field("DNS (쉼표로 구분)", f.dns), field("NTP (쉼표로 구분)", f.ntp), field("시간대", f.timezone), field("도메인", f.domain),
       field("클러스터 내부 대역(CIDR)", f.cidr), field("VIP 주소 (없으면 비움)", f.vip), field("VIP virtual_router_id", f.vrid), field("외부 접속 이름", f.pub),
       h("button", { class: "primary", onclick: () => guard(async () => {
+        setProject(await api("PUT", "/api/project", { site_name: f.site.value.trim() }));
         setProject(await api("PUT", "/api/project/common", { prefix: f.prefix.value ? Number(f.prefix.value) : null, gateway: f.gateway.value, dns: list(f.dns.value), ntp: list(f.ntp.value), timezone: f.timezone.value,
           domain: f.domain.value, cluster_cidr: f.cidr.value, vip: f.vip.value ? { address: f.vip.value, virtual_router_id: Number(f.vrid.value) } : null, public_hostname: f.pub.value }));
         say("저장했습니다.", "ok");

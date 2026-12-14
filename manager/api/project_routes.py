@@ -43,6 +43,7 @@ def effective_vmware_input(state: AppState) -> str:
 class NewProject(BaseModel):
     name: str
     folder: str
+    site_name: str | None = None
 
 
 class OpenProject(BaseModel):
@@ -64,11 +65,30 @@ def create_project(body: NewProject, request: Request) -> dict:
             "같은 이름의 프로젝트 파일이 이미 있습니다.",
             "다른 이름을 쓰거나 기존 프로젝트를 여세요.",
         )
-    project = proj.Project(name=name, site_name=name.lower() if proj.SITE_NAME_RE.match(name.lower()) else "")
+    findings: list[dict[str, str]] = []
+    if body.site_name is not None and body.site_name.strip():
+        site_name = proj.check_site_name(body.site_name)
+    elif proj.SITE_NAME_RE.match(name.lower()):
+        site_name = name.lower()
+    else:
+        site_name = ""
+        findings.append(
+            validation.finding(
+                "bad_site_name",
+                "error",
+                "site_name",
+                "프로젝트 이름으로 사이트 이름을 만들 수 없습니다. 사이트 이름을 직접 입력하세요.",
+                "공통 화면의 사이트 이름에 영문 소문자, 숫자, 하이픈만 쓰세요.",
+            )
+        )
+    project = proj.Project(name=name, site_name=site_name)
     with state.lock:
         proj.save(project, path, state.secret_values())
         state.open(project, path)
-    return project_view(state)
+    view = project_view(state)
+    if findings:
+        view["findings"] = findings
+    return view
 
 
 @router.post("/projects/open")

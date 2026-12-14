@@ -10,8 +10,6 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from bpdeploy.model import expand_components
-
 from . import catalogs
 from .errors import ManagerError
 from .project import Project, Server
@@ -72,6 +70,10 @@ def build_answer(project: Project) -> dict[str, Any]:
     for s in project.servers:
         sd = slots.get(s.slot) or {}
         spec = list(sd.get("bp_components") or []) + [f"preset:{p}" for p in sd.get("bp_presets") or []]
+        try:
+            from bpdeploy.model import expand_components
+        except ImportError:
+            raise ValidatorUnavailable() from None
         comps, _unknown = expand_components(spec, _bp_catalog())  # same semantics as bpdeploy
         hosts.append({
             "name": s.hostname, "ip": s.ip, "prefix": c.prefix, "gateway": c.gateway,

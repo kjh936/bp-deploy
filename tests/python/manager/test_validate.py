@@ -181,7 +181,7 @@ def test_presets_match_bpdeploy():
     for preset in ("app", "all"):
         names, unknown = expand_components([f"preset:{preset}"], cat)
         assert not unknown and names
-        got = {"preset:" + preset: validation.expand_components([f"preset:{preset}"], validation._bp_catalog())[0]}
+        got = {"preset:" + preset: expand_components([f"preset:{preset}"], validation._bp_catalog())[0]}
         assert got["preset:" + preset] == names
     app, _ = expand_components(["preset:app"], cat)
     full, _ = expand_components(["preset:all"], cat)
