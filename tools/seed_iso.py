@@ -100,10 +100,14 @@ def make_seed_isos(answer_path: str, secrets_path: str | None, out_dir: str,
         raise SeedError("무엇이: ISO 생성 도구(xorriso, genisoimage, mkisofs)가 없습니다.\n다음 할 일: xorriso 패키지를 설치하세요.")
     os.makedirs(out_dir, exist_ok=True)
     results = []
-    for name in names:
-        out_iso = os.path.join(out_dir, f"seed-{name}.iso")
-        with tempfile.TemporaryDirectory(prefix="bp-seed-") as stage:
-            files = stage_files(stage, name, answer_path, secrets_path)
-            build_iso(stage, out_iso, tool)
-        results.append({"name": name, "iso": out_iso, "files": files})
+    old_umask = os.umask(0o077)  # the ISO never exists with group/other permissions, even for a moment
+    try:
+        for name in names:
+            out_iso = os.path.join(out_dir, f"seed-{name}.iso")
+            with tempfile.TemporaryDirectory(prefix="bp-seed-") as stage:
+                files = stage_files(stage, name, answer_path, secrets_path)
+                build_iso(stage, out_iso, tool)
+            results.append({"name": name, "iso": out_iso, "files": files})
+    finally:
+        os.umask(old_umask)
     return results

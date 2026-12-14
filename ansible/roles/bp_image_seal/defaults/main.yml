@@ -18,7 +18,12 @@ bp_image_seal_clean_dirs_extra:
   - /var/log/journal
 # Single files removed. Also keeps the build host out of the image: DHCP leases, persistent NIC rules,
 # the SSH key used to build (not in the design table; added for security, set to [] to keep).
+# Build leftovers: build.yaml, the kickstart %post log, the uploaded tool archive and the old staging directory.
 bp_image_seal_remove_files:
+  - /opt/bp-deploy-src
+  - /root/build.yaml
+  - /root/ks-post.log
+  - /root/bp-deploy-src.tar.gz
   - /root/.bash_history
   - /etc/udev/rules.d/70-persistent-net.rules
   - /root/.ssh/authorized_keys
@@ -35,3 +40,7 @@ bp_image_seal_defaults_dir: /opt/bp-deploy/rpm-defaults
 bp_image_seal_dnf_cache: /var/cache/dnf
 # These must not be running while their data directories are emptied.
 bp_image_seal_data_services: [mariadb, mongod, redis]
+# A VM with one of these files was deployed; sealing it needs --force (exit code 8 in bin/bp-image-seal).
+bp_image_seal_deployed_markers:
+  - /var/lib/bp-deploy/state/F90.json
+  - /etc/bp-deploy/answer.yaml

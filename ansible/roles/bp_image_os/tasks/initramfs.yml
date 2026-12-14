@@ -19,13 +19,27 @@
   check_mode: false
   tags: [B20, B80]
 
+- name: Read the list of drivers built into each kernel
+  ansible.builtin.command: "cat {{ bp_image_os_modules_dir }}/{{ bp_image_os_kver }}/modules.builtin"
+  vars:
+    bp_image_os_kver: "{{ item.path | basename | replace('initramfs-', '') | replace('.img', '') }}"
+  loop: "{{ bp_image_os_initramfs_files.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: bp_image_os_builtin_lists
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: [B20, B80]
+
 - name: Find initramfs images that miss a required driver
   ansible.builtin.set_fact:
     bp_image_os_initramfs_missing: >-
       {%- set ns = namespace(paths=[]) -%}
-      {%- for res in bp_image_os_initramfs_lists.results -%}
+      {%- for res, builtin in bp_image_os_initramfs_lists.results | zip(bp_image_os_builtin_lists.results) -%}
+      {%- set builtin_text = (builtin.stdout | default('')) | replace('-', '_') -%}
       {%- for marker in bp_image_os_initramfs_markers -%}
-      {%- if marker not in res.stdout and res.item.path not in ns.paths -%}
+      {%- if marker not in res.stdout and (marker ~ '.ko') not in builtin_text and res.item.path not in ns.paths -%}
       {%- set ns.paths = ns.paths + [res.item.path] -%}
       {%- endif -%}
       {%- endfor -%}

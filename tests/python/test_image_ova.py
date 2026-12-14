@@ -149,3 +149,28 @@ def test_export_qcow2_missing_source(tmp_path: Path) -> None:
         ]
     )
     assert rc == 4
+
+
+def test_oversized_member_is_refused_with_korean_message(parts: tuple, monkeypatch: pytest.MonkeyPatch) -> None:
+    ovf, disk, ova = parts
+    monkeypatch.setattr(ova_pack, "USTAR_MAX_MEMBER", 100)
+    with pytest.raises(ova_pack.OvaError, match="USTAR"):
+        ova_pack.make_ova(str(ovf), [str(disk)], str(ova))
+    assert not ova.exists() and not Path(str(ova) + ".part").exists()
+
+
+def test_export_ova_oversized_and_errors_use_allowed_exit_codes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    monkeypatch.setenv("PATH", "")
+    vmdk = tmp_path / "in.vmdk"
+    vmdk.write_bytes(b"v" * 4096)
+    argv = ["--vmdk", str(vmdk), "--bp-version", "5.x.y", "--os-release", "9.6", "--build", "3"]
+    script = load_script("export-ova")
+    monkeypatch.setattr(ova_pack, "USTAR_MAX_MEMBER", 100)
+    assert script.main(argv + ["--out-dir", str(tmp_path / "o1")]) == 4
+    assert "다음 할 일" in capsys.readouterr().err
+    monkeypatch.setattr(ova_pack, "USTAR_MAX_MEMBER", 8 * 1024**3 - 1)
+    assert script.main(argv + ["--out-dir", str(tmp_path / "o2"), "--catalog", str(tmp_path / "none.yaml")]) == 4
+    err = capsys.readouterr().err
+    assert "Traceback" not in err and "다음 할 일" in err

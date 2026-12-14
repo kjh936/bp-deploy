@@ -101,6 +101,7 @@ def build_categories(catalog: dict[str, Any], options: list[dict[str, Any]], *, 
         _prop("bp.gateway", "기본 게이트웨이", "관리 IPv4 주소와 같은 서브넷이어야 합니다.", required=True),
     ]
     cat2 = [
+        _prop("bp.site_name", "사이트 이름", "모든 VM에 같은 값을 입력합니다. 소문자 RFC1123 이름입니다.", required=True),
         _prop("bp.dns", "DNS 서버", "IPv4 주소, 쉼표로 구분", required=True),
         _prop("bp.search_domain", "검색 도메인", "선택 사항"),
         _prop("bp.ntp", "NTP 서버", "1개 이상, 쉼표로 구분", required=True),
@@ -142,6 +143,11 @@ def build_categories(catalog: dict[str, Any], options: list[dict[str, Any]], *, 
     cat6 = [
         _prop("bp.answer_b64", "응답 파일(gzip+base64)", "seed ISO가 없을 때만 사용합니다. 배포 관리자가 채웁니다."),
     ]
+    # D-31: hidden marker per deployment option; vCenter passes only the chosen configuration's properties.
+    for opt in options:
+        cat6.append(_prop(f"bp.option.{opt['topology']}.{opt['slot']}", f"배포 옵션 {opt['label']}",
+                          "선택한 배포 옵션 표시용 숨김 속성입니다. 바꾸지 마세요.", value="1", configurable=False,
+                          configuration=opt["id"]))
     cats = [(CAT_SERVER, cat1), (CAT_COMMON, cat2), (CAT_MEMBERS, cat3), (CAT_SECURITY, cat4),
             (CAT_OPTIONS, cat5), (CAT_ADVANCED, cat6)]
     return [{"name": name, "properties": props} for name, props in cats if props]
@@ -193,11 +199,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         text = render(load_catalog(args.catalog), args.template, bp_version=args.bp_version,
                       os_release=args.os_release, build=args.build, disk_file=args.disk, disk_size=disk_size)
-    except (ValueError, OSError, jinja2.TemplateError) as exc:
-        sys.stderr.write(f"OVF를 만들지 못했습니다: {exc}\n다음 할 일: 인자와 catalog/topologies.yaml을 확인하세요.\n")
+        with open(args.out, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+    except (ValueError, KeyError, TypeError, OSError, yaml.YAMLError, jinja2.TemplateError) as exc:
+        sys.stderr.write(f"OVF를 만들지 못했습니다: {exc}\n다음 할 일: 인자, catalog/topologies.yaml, 출력 경로를 확인하세요.\n")
         return 4
-    with open(args.out, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(text)
     return 0
 
 

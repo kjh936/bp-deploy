@@ -6,7 +6,7 @@
   bp-image-build build.yaml             점검 후 image-build.yml 실행 (다시 실행해도 같은 결과)
   bp-image-build build.yaml --tags B30  단계 일부만
 
-종료 코드: 0 성공, 2 build.yaml 점검 실패, 4 단계 실패, 5 다른 실행 중,
+종료 코드: 0 성공, 2 build.yaml 점검 실패, 4 단계 실패, 5 다른 실행 중, 8 배포된 VM(--force 필요),
 7 재부팅 필요(오류 아님, 재부팅 뒤 같은 명령을 다시 실행).
 """
 
@@ -29,8 +29,14 @@ def main(argv=None):
     parser.add_argument("--json", action="store_true", help="점검 결과를 JSON으로 출력")
     parser.add_argument("--tags", help="실행할 단계 ID (쉼표 구분, 예: B30,B40)")
     parser.add_argument("--dry-run", action="store_true", help="ansible --check로 실행 (변경 없음)")
+    parser.add_argument("--force", action="store_true", help="배포된 VM으로 보여도 실행 (위험)")
     parser.add_argument("--auto-reboot", action="store_true", help="재부팅이 필요하면 직접 재부팅")
     args = parser.parse_args(argv)
+
+    if not args.check and not args.dry_run:
+        guard = image_run.guard_deployed(args.force)
+        if guard:
+            return guard
 
     path = os.path.abspath(args.build_yaml)
     try:
@@ -53,7 +59,8 @@ def main(argv=None):
             sys.stdout.write("build.yaml 점검을 통과했습니다.\n")
         return 0
 
-    rc = image_run.run_playbook("image-build.yml", "image-build.log", extra_vars={"bp_image_build_file": path},
+    extra = {"bp_image_build_file": path, "bp_image_force": "true" if args.force else "false"}
+    rc = image_run.run_playbook("image-build.yml", "image-build.log", extra_vars=extra,
                                 tags=args.tags, dry_run=args.dry_run)
     if rc != 0:
         return rc

@@ -36,3 +36,7 @@ bp_image_services_release_rpms:
   - java-11-openjdk
   - elasticsearch
   - influxdb
+# A VM with one of these files was deployed; B70 needs --force (exit code 8 in bin/bp-image-build).
+bp_image_services_deployed_markers:
+  - /var/lib/bp-deploy/state/F90.json
+  - /etc/bp-deploy/answer.yaml

@@ -22,6 +22,10 @@ EXIT_OK = 0
 EXIT_STEP_FAILED = 4
 EXIT_LOCKED = 5
 EXIT_OPERATOR = 7
+EXIT_NEED_FORCE = 8  # "되돌리기 어려운 단계를 --force 없이 실행하려 함" (exit-codes.md)
+
+# A VM that was already deployed has one of these. Sealing it would wipe live data.
+DEPLOYED_MARKERS = ("/var/lib/bp-deploy/state/F90.json", "/etc/bp-deploy/answer.yaml")
 
 
 class Lock:
@@ -43,6 +47,19 @@ class Lock:
         if self._fh is not None:
             self._fh.close()
             self._fh = None
+
+
+def guard_deployed(force: bool, markers: tuple[str, ...] | None = None) -> int:
+    """Return 0 when it is safe to run image tools, EXIT_NEED_FORCE when this VM looks deployed."""
+    found = [m for m in (DEPLOYED_MARKERS if markers is None else markers) if os.path.exists(m)]
+    if not found or force:
+        return EXIT_OK
+    sys.stderr.write(
+        "무엇이: 이 VM은 이미 배포된 서버로 보여 이미지 도구를 실행하지 않습니다 (발견: {}).\n"
+        "왜: 봉인과 서비스 끄기는 DB 데이터, SSH 키, 네트워크 설정을 지워 운영 중인 서버를 망가뜨립니다.\n"
+        "다음 할 일: 깨끗한 빌드 VM에서 실행하세요. 이 VM을 정말 이미지로 만들 때만 --force를 붙이세요.\n"
+        .format(", ".join(found)))
+    return EXIT_NEED_FORCE
 
 
 def playbook_command(playbook: str, *, extra_vars: dict[str, str], tags: str | None = None,

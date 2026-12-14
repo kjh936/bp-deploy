@@ -1,5 +1,25 @@
 ---
 # B80: remove everything that makes clones look identical. Safe to run twice.
+- name: Check for deployed-VM markers
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: "{{ bp_image_seal_deployed_markers }}"
+  register: bp_image_seal_marker_stat
+  tags: [B80]
+
+- name: Stop on a deployed VM unless forced
+  ansible.builtin.fail:
+    msg: |-
+      무엇이: 이 VM은 이미 배포된 서버로 보입니다 (발견: {{ bp_image_seal_found | join(', ') }}).
+      왜: {{ '봉인은 DB 데이터, SSH 키, 네트워크 설정을 지워 운영 중인 서버를 망가뜨립니다.' }}
+      다음 할 일: 골든 이미지를 만드는 깨끗한 빌드 VM에서 실행하세요. 정말 필요하면 --force를 붙여 다시 실행하세요.
+  vars:
+    bp_image_seal_found: "{{ bp_image_seal_marker_stat.results | selectattr('stat.exists') | map(attribute='item') | list }}"
+  when:
+    - bp_image_seal_found | length > 0
+    - not (bp_image_force | default(false) | bool)
+  tags: [B80]
+
 - name: Load the role catalog for data paths
   ansible.builtin.include_vars:
     file: "{{ bp_image_seal_catalog_dir }}/roles.yaml"
@@ -186,7 +206,9 @@
 - name: Clean the package cache
   ansible.builtin.command: dnf clean all
   when: bp_image_seal_cache.files | length > 0
-  changed_when: true
+  register: bp_image_seal_clean
+  # dnf prints "N files removed"; a second run removes 0 files and reports no change.
+  changed_when: bp_image_seal_clean.stdout | default('') is regex('[1-9][0-9]* files? removed')
   tags: [B80]
 
 - name: Verify the sealed state

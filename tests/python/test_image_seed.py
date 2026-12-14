@@ -126,3 +126,21 @@ def test_cli_exit_codes(tmp_path: Path, fake_tool: Path) -> None:
     answer, secrets = write_inputs(tmp_path, ["bp-db1"])
     assert module.main([str(answer), str(secrets), "--out", str(tmp_path / "o")]) == 0
     assert module.main([str(tmp_path / "nope.yaml"), "--out", str(tmp_path / "o")]) == 3
+
+
+def test_iso_is_created_under_umask_077(fake_tool: Path, tmp_path: Path) -> None:
+    seen = tmp_path / "umask.txt"
+    exe = Path(os.environ["PATH"].split(os.pathsep)[0]) / "xorriso"
+    exe.write_text(
+        exe.read_text(encoding="utf-8")
+        + f"m = os.umask(0); os.umask(m); open({str(seen)!r}, 'w').write(oct(m))\n",
+        encoding="utf-8",
+    )
+    answer, secrets = write_inputs(tmp_path, ["a"])
+    before = os.umask(0o022)
+    try:
+        seed_iso.make_seed_isos(str(answer), str(secrets), str(tmp_path / "out"))
+        assert os.umask(0o022) == 0o022  # restored
+    finally:
+        os.umask(before)
+    assert seen.read_text(encoding="utf-8") == "0o77"

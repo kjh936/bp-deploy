@@ -156,6 +156,7 @@ def test_design_properties_exist_in_their_categories(root: ET.Element) -> None:
     expected = {
         "1.": ["bp.hostname", "bp.ip", "bp.prefix", "bp.gateway"],
         "2.": [
+            "bp.site_name",
             "bp.dns",
             "bp.search_domain",
             "bp.ntp",
@@ -255,3 +256,28 @@ def test_cli_writes_file_with_disk_size(tmp_path: Path) -> None:
 def test_bad_version_is_rejected(catalog: dict) -> None:
     with pytest.raises(ValueError):
         render(catalog, build="x")
+
+
+def test_site_name_is_required_string_in_category_2(root: ET.Element) -> None:
+    cat, prop = next((c, p) for c, p in properties(root) if p.get(OVF + "key") == "bp.site_name")
+    assert cat.startswith("2.")
+    assert prop.get(OVF + "type") == "string"
+    assert prop.get(OVF + "qualifiers") == "MinLen(1)"
+    assert prop.get(OVF + "userConfigurable") == "true"
+    assert prop.find("ovf:Label", NS).text == "사이트 이름"
+    assert "소문자 RFC1123" in prop.find("ovf:Description", NS).text
+
+
+def test_each_option_has_one_hidden_marker_bound_to_its_configuration(root: ET.Element, catalog: dict) -> None:
+    markers = [p for _, p in properties(root) if (p.get(OVF + "key") or "").startswith("bp.option.")]
+    expected = {
+        f"bp.option.{t}.{s}": f"{t}-{s}" for t, topo in catalog["topologies"].items() for s in (topo.get("slots") or {})
+    }
+    assert sorted(p.get(OVF + "key") for p in markers) == sorted(expected)
+    for prop in markers:
+        key = prop.get(OVF + "key")
+        assert prop.get(OVF + "type") == "string"
+        assert prop.get(OVF + "value") == "1"
+        assert prop.get(OVF + "userConfigurable") == "false"
+        assert prop.get(OVF + "configuration") == expected[key]
+        assert " " not in prop.get(OVF + "configuration")

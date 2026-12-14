@@ -85,6 +85,13 @@
   loop: "{{ bp_image_bp_commands }}"
   tags: [B50]
 
+- name: Remove links of the image build tools
+  ansible.builtin.file:
+    path: "{{ bp_image_bp_link_dir }}/{{ item }}"
+    state: absent
+  loop: "{{ bp_image_bp_unlinked_commands }}"
+  tags: [B50]
+
 - name: Check the first-boot unit file in the tool
   ansible.builtin.stat:
     path: "{{ bp_image_bp_tool_dir }}/systemd/{{ bp_image_bp_firstboot_unit }}"

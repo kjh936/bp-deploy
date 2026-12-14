@@ -1,3 +1,4 @@
+# ruff: noqa: E501  (Korean messages count as double width)
 """OVA packaging without ovftool: SHA-256 manifest (.mf) + tar (design "이미지 제작 메뉴").
 
 An OVA is a plain tar whose first member is the .ovf. The .mf lists SHA-256 of every other file.
@@ -11,6 +12,13 @@ import os
 import shutil
 import subprocess
 import tarfile
+
+# DSP0243 requires USTAR, whose size field holds at most 11 octal digits (8 GiB - 1 byte per member).
+USTAR_MAX_MEMBER = 8 * 1024 ** 3 - 1
+
+
+class OvaError(Exception):
+    """Message is already Korean: what / why / next step."""
 
 
 def sha256_file(path: str, chunk: int = 1024 * 1024) -> str:
@@ -42,15 +50,27 @@ def make_ova(ovf_path: str, disk_paths: list[str], ova_path: str) -> str:
     mf_path = base + ".mf"
     write_manifest(mf_path, [ovf_path] + list(disk_paths))
     members = [ovf_path, mf_path] + list(disk_paths)
+    for member in members:
+        size = os.path.getsize(member)
+        if size > USTAR_MAX_MEMBER:
+            raise OvaError(
+                f"무엇이: {os.path.basename(member)}({size} 바이트)가 USTAR tar의 파일 크기 한도(8GiB 미만)를 넘습니다.\n"
+                "왜: OVF 표준(DSP0243)은 USTAR 형식의 OVA만 허용하므로 이 크기의 디스크는 .ova 하나로 묶을 수 없습니다.\n"
+                "다음 할 일: 같은 폴더의 .ovf, .mf, vmdk 파일을 그대로 배포에 쓰거나(vSphere는 파일 여러 개 선택 가능) "
+                "ovftool로 OVA를 만드세요.")
     tmp = ova_path + ".part"
-    with tarfile.open(tmp, "w", format=tarfile.USTAR_FORMAT) as tar:
-        for member in members:
-            info = tar.gettarinfo(member, arcname=os.path.basename(member))
-            info.uid = info.gid = 0
-            info.uname = info.gname = "root"
-            with open(member, "rb") as fh:
-                tar.addfile(info, fh)
-    os.replace(tmp, ova_path)
+    try:
+        with tarfile.open(tmp, "w", format=tarfile.USTAR_FORMAT) as tar:
+            for member in members:
+                info = tar.gettarinfo(member, arcname=os.path.basename(member))
+                info.uid = info.gid = 0
+                info.uname = info.gname = "root"
+                with open(member, "rb") as fh:
+                    tar.addfile(info, fh)
+        os.replace(tmp, ova_path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
     return ova_path
 
 

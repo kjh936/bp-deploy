@@ -15,6 +15,10 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
+
+import jinja2
+import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import image_naming  # noqa: E402
@@ -22,7 +26,7 @@ import ova_pack  # noqa: E402
 import render_ovf  # noqa: E402
 
 
-def main(argv=None):
+def run(argv=None):
     parser = argparse.ArgumentParser(description="빌드 디스크에서 OVA를 만듭니다 (ovftool 없이 tar + .mf).")
     parser.add_argument("--src", help="봉인된 빌드 디스크(build.qcow2)")
     parser.add_argument("--vmdk", help="이미 변환한 streamOptimized vmdk (--src 대신)")
@@ -79,6 +83,17 @@ def main(argv=None):
     side = ova_pack.write_sha256_sidecar(ova_path)
     sys.stdout.write("만든 파일: %s\n만든 파일: %s\n" % (ova_path, side))
     return 0
+
+
+def main(argv=None):
+    try:
+        return run(argv)
+    except ova_pack.OvaError as exc:
+        sys.stderr.write("%s\n" % exc)
+    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError, jinja2.TemplateError, tarfile.TarError) as exc:
+        sys.stderr.write("무엇이: OVA를 만들지 못했습니다 (%s).\n왜: 파일 읽기·쓰기 또는 catalog/topologies.yaml 형식 문제입니다.\n"
+                         "다음 할 일: 출력 폴더의 권한과 여유 공간, 입력 파일을 확인하고 다시 실행하세요.\n" % type(exc).__name__)
+    return 4
 
 
 if __name__ == "__main__":

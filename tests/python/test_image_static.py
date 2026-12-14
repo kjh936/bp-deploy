@@ -218,3 +218,110 @@ def test_entry_points_are_executable_python() -> None:
 def test_playbooks_run_locally(name: str) -> None:
     play = yaml.safe_load((PLAYBOOKS / name).read_text(encoding="utf-8"))[0]
     assert play["hosts"] == "localhost" and play["connection"] == "local"
+
+
+def load_bin(name: str):
+    import importlib.machinery
+    import importlib.util
+
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), str(ROOT / "bin" / name))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("name", ["bp-image-build", "bp-image-seal"])
+def test_image_tools_refuse_deployed_vm_without_force(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    module = load_bin(name)
+    import image_run
+
+    marker = tmp_path / "answer.yaml"
+    marker.write_text("x: 1\n", encoding="utf-8")
+    monkeypatch.setattr(image_run, "DEPLOYED_MARKERS", (str(tmp_path / "F90.json"), str(marker)))
+    calls = []
+    monkeypatch.setattr(image_run, "run_playbook", lambda *a, **k: calls.append(k) or 0)
+    build = tmp_path / "build.yaml"
+    build.write_text("bp_version: 5.x.y\nbuild: 1\nrepo_mode: online\n", encoding="utf-8")
+    import build_config
+
+    monkeypatch.setattr(build_config, "check_os", lambda *a, **k: [])
+    argv = [str(build)] if name == "bp-image-build" else []
+    assert module.main(argv) == 8
+    err = capsys.readouterr().err
+    assert "무엇이" in err and "왜" in err and "다음 할 일" in err and "--force" in err
+    assert calls == []
+    assert module.main(["--force"] + argv) in (0, 2)  # 2 only if build.yaml is rejected by the check, never 8
+    if name == "bp-image-seal":
+        assert calls and calls[0]["extra_vars"]["bp_image_force"] == "true"
+
+
+def test_guard_allows_clean_vm_and_verify(tmp_path: Path) -> None:
+    import image_run
+
+    assert image_run.guard_deployed(False, (str(tmp_path / "none"),)) == 0
+    marker = tmp_path / "F90.json"
+    marker.write_text("{}", encoding="utf-8")
+    assert image_run.guard_deployed(False, (str(marker),)) == 8
+    assert image_run.guard_deployed(True, (str(marker),)) == 0
+
+
+def test_seal_and_services_roles_guard_deployed_vm() -> None:
+    for role, key in (("bp_image_seal", "B80"), ("bp_image_services", "B70")):
+        defaults = yaml.safe_load((ROOT / f"ansible/roles/{role}/defaults/main.yml").read_text(encoding="utf-8"))
+        assert set(defaults[f"{role}_deployed_markers"]) == {
+            "/var/lib/bp-deploy/state/F90.json",
+            "/etc/bp-deploy/answer.yaml",
+        }
+        task = next(t for t in tasks_of(ROOT / f"ansible/roles/{role}/tasks/main.yml") if "deployed VM" in t["name"])
+        assert "bp_image_force" in " ".join(task["when"]) and key in task["tags"]
+        assert "--force" in task["ansible.builtin.fail"]["msg"]
+
+
+def test_image_tools_are_not_linked_into_path() -> None:
+    defaults = yaml.safe_load((ROOT / "ansible/roles/bp_image_bp/defaults/main.yml").read_text(encoding="utf-8"))
+    assert not {"bp-image-build", "bp-image-seal"} & set(defaults["bp_image_bp_commands"])
+    assert {"bp-image-build", "bp-image-seal"} <= set(defaults["bp_image_bp_unlinked_commands"])
+
+
+def test_seal_removes_build_leftovers() -> None:
+    defaults = yaml.safe_load((ROOT / "ansible/roles/bp_image_seal/defaults/main.yml").read_text(encoding="utf-8"))
+    removed = set(defaults["bp_image_seal_remove_files"])
+    assert {"/root/build.yaml", "/root/ks-post.log", "/opt/bp-deploy-src"} <= removed
+
+
+def test_packer_uploads_only_tool_directories_and_does_not_hide_exit_7() -> None:
+    text = (ROOT / "packaging/packer/bp-ol9.pkr.hcl").read_text(encoding="utf-8")
+    assert 'source      = "${path.root}/../../"' not in text
+    assert "git ls-files" in text
+    dirs = yaml.safe_load((ROOT / "ansible/roles/bp_image_bp/defaults/main.yml").read_text(encoding="utf-8"))[
+        "bp_image_bp_tool_subdirs"
+    ]
+    assert f'tool_dirs = "{" ".join(dirs)}"' in text
+    for forbidden in (".git", "manager", "client", "tests"):
+        assert forbidden not in dirs
+    assert "bp-deploy-src " not in text.replace("bp-deploy-src.tar.gz", "")
+    assert "rc=$?" not in text
+    # only the first build run may end with 7 (reboot); the second run and the seal must be 0
+    blocks = re.findall(r"valid_exit_codes\s*=\s*\[([^\]]*)\]", text)
+    assert [b.replace(" ", "") for b in blocks] == ["0,7", "0", "0"]
+
+
+def test_firewalld_is_stopped_and_masked_with_systemd_module() -> None:
+    task = next(t for t in tasks_of(ROOT / "ansible/roles/bp_image_os/tasks/main.yml") if "firewalld" in t["name"])
+    args = task["ansible.builtin.systemd_service"]
+    assert args["masked"] is True and args["state"] == "stopped"
+    assert "firewalld.service" in task["when"]
+
+
+def test_initramfs_check_consults_modules_builtin() -> None:
+    text = (ROOT / "ansible/roles/bp_image_os/tasks/initramfs.yml").read_text(encoding="utf-8")
+    assert "modules.builtin" in text and "builtin_text" in text
+
+
+def test_seal_cache_clean_reports_change_only_when_files_were_removed() -> None:
+    tasks = tasks_of(ROOT / "ansible/roles/bp_image_seal/tasks/main.yml")
+    task = next(t for t in tasks if t["name"] == "Clean the package cache")
+    assert task["changed_when"] != "true" and "removed" in task["changed_when"]

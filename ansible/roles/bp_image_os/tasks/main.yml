@@ -43,11 +43,16 @@
     line: SELINUX=disabled
   tags: [B20]
 
-- name: Mask firewalld
-  ansible.builtin.file:
-    src: /dev/null
-    dest: "{{ bp_image_os_firewalld_unit }}"
-    state: link
+- name: Gather service facts
+  ansible.builtin.service_facts:
+  tags: [B20]
+
+- name: Stop and mask firewalld
+  ansible.builtin.systemd_service:
+    name: firewalld.service
+    state: stopped
+    masked: true
+  when: "'firewalld.service' in ansible_facts.services"
   tags: [B20]
 
 - name: Read the default kernel

@@ -73,41 +73,61 @@ source "qemu" "bp_ol9" {
   shutdown_timeout     = "10m"
 }
 
+locals {
+  repo_root = "${path.root}/../.."
+  # Only the directories B50 installs on the VM (bp_image_bp_tool_subdirs). No .git, manager/, client/, tests/, docs/.
+  tool_dirs = "bin bpdeploy ansible catalog systemd tools packaging"
+  tool_tar  = "${var.output_dir}-tool.tar.gz"
+}
+
 build {
   sources = ["source.qemu.bp_ol9"]
 
-  provisioner "shell" {
-    inline = ["mkdir -p /opt/bp-deploy-src"]
+  # Pack git-tracked files of the tool directories only (untracked files and molecule scenarios stay out).
+  provisioner "shell-local" {
+    inline = [
+      "cd ${local.repo_root} && git ls-files -z -- ${local.tool_dirs} ':!ansible/roles/*/molecule' | tar --null -T - -czf ${abspath(local.tool_tar)}",
+    ]
   }
 
-  # The tool tree and build.yaml (with RPM paths valid on the VM) are uploaded; bp-image-build installs the tool into /opt/bp-deploy.
   provisioner "file" {
-    source      = "${path.root}/../../"
-    destination = "/opt/bp-deploy-src"
+    source      = local.tool_tar
+    destination = "/root/bp-deploy-src.tar.gz"
   }
 
+  # The tool tree is unpacked straight into its final place /opt/bp-deploy (no staging directory is left behind).
+  provisioner "shell" {
+    inline = [
+      "mkdir -p /opt/bp-deploy && tar -xzf /root/bp-deploy-src.tar.gz -C /opt/bp-deploy && rm -f /root/bp-deploy-src.tar.gz",
+    ]
+  }
+
+  # build.yaml (with RPM paths valid on the VM). bp-image-seal removes it (bp_image_seal_remove_files).
   provisioner "file" {
     source      = var.build_yaml
     destination = "/root/build.yaml"
   }
 
-  # Exit code 7 means "reboot, then run again" (design exit codes). Run until it returns 0.
+  # First run. Exit code 7 means "reboot needed" (design exit codes): --auto-reboot reboots and 7 is accepted here only.
   provisioner "shell" {
     expect_disconnect = true
-    inline = [
-      "/opt/bp-deploy-src/bin/bp-image-build --auto-reboot /root/build.yaml; rc=$?; if [ $rc -ne 0 ] && [ $rc -ne 7 ]; then exit $rc; fi",
-    ]
-    valid_exit_codes = [0, 7]
+    inline            = ["/opt/bp-deploy/bin/bp-image-build --auto-reboot /root/build.yaml"]
+    valid_exit_codes  = [0, 7]
   }
 
+  # Second run after the reboot. It must finish with 0: a second 7 (reboot wanted again) fails the build on purpose
+  # instead of being treated as success. Fix the cause (for example a kernel update loop), then run it by hand.
   provisioner "shell" {
-    pause_before = "90s"
-    inline = [
-      "/opt/bp-deploy/bin/bp-image-build /root/build.yaml",
-      "/opt/bp-deploy/bin/bp-image-seal --poweroff",
-    ]
+    pause_before     = "90s"
+    inline           = ["/opt/bp-deploy/bin/bp-image-build /root/build.yaml"]
+    valid_exit_codes = [0]
+  }
+
+  # Seal and power off. Only 0 is a success.
+  provisioner "shell" {
+    inline            = ["/opt/bp-deploy/bin/bp-image-seal --poweroff"]
     expect_disconnect = true
-    valid_exit_codes  = [0, 7]
+    valid_exit_codes  = [0]
   }
 
   # Export with tools/export-qcow2 and tools/export-ova after the build disk is sealed and the VM is off.

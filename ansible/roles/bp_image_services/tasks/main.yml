@@ -1,5 +1,25 @@
 ---
 # B70: disable every BP and DB service, record /etc/bp-image-release.
+- name: Check for deployed-VM markers
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: "{{ bp_image_services_deployed_markers }}"
+  register: bp_image_services_marker_stat
+  tags: [B70]
+
+- name: Stop on a deployed VM unless forced
+  ansible.builtin.fail:
+    msg: |-
+      무엇이: 이 VM은 이미 배포된 서버로 보입니다 (발견: {{ bp_image_services_found | join(', ') }}).
+      왜: {{ '서비스를 끄면 운영 중인 BP와 DB가 멈춥니다.' }}
+      다음 할 일: 골든 이미지를 만드는 깨끗한 빌드 VM에서 실행하세요. 정말 필요하면 --force를 붙여 다시 실행하세요.
+  vars:
+    bp_image_services_found: "{{ bp_image_services_marker_stat.results | selectattr('stat.exists') | map(attribute='item') | list }}"
+  when:
+    - bp_image_services_found | length > 0
+    - not (bp_image_force | default(false) | bool)
+  tags: [B70]
+
 - name: Compute the services that must be disabled
   ansible.builtin.include_tasks: disable_list.yml
   tags: [B70]

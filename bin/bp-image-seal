@@ -7,7 +7,7 @@
   bp-image-seal --poweroff    봉인에 성공하면 VM 종료 (이후 이미지를 내보냄)
 
 KVM에서는 내보내기(tools/export-qcow2)가 virt-sysprep을 추가로 돌립니다.
-종료 코드: 0 성공, 4 단계 실패, 5 다른 실행 중.
+종료 코드: 0 성공, 4 단계 실패, 5 다른 실행 중, 8 배포된 VM(--force 필요).
 """
 
 import argparse
@@ -24,12 +24,18 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="골든 이미지 봉인 (B80)")
     parser.add_argument("--verify", action="store_true", help="봉인 상태만 검사")
     parser.add_argument("--dry-run", action="store_true", help="ansible --check로 실행 (변경 없음)")
+    parser.add_argument("--force", action="store_true", help="배포된 VM으로 보여도 실행 (위험)")
     parser.add_argument("--poweroff", action="store_true", help="성공하면 VM을 종료")
     args = parser.parse_args(argv)
     if args.verify and args.poweroff:
         sys.stderr.write("무엇이: --verify와 --poweroff는 함께 쓸 수 없습니다.\n다음 할 일: 하나만 지정하세요.\n")
         return 2
-    rc = image_run.run_playbook("image-seal.yml", "image-seal.log", extra_vars={}, tags="verify" if args.verify else None,
+    if not args.verify and not args.dry_run:
+        guard = image_run.guard_deployed(args.force)
+        if guard:
+            return guard
+    rc = image_run.run_playbook("image-seal.yml", "image-seal.log",
+                                extra_vars={"bp_image_force": "true" if args.force else "false"}, tags="verify" if args.verify else None,
                                 dry_run=args.dry_run)
     if rc != 0:
         return rc
