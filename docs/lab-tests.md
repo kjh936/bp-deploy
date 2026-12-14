@@ -42,12 +42,12 @@ tools/bundle-collections.sh verify
      -var build_yaml=build.yaml packaging/packer/
    ```
 3. 내보내기: `tools/export-qcow2 --src <build.qcow2> --out-dir images/` (먼저 `--dry-run`으로 명령 확인).
-4. 기록할 것: Packer 출력 끝 100줄, B50의 컬렉션 검사와 syntax-check 결과(ok), 결과물 이름과 `.sha256`.
+4. 기록할 것: Packer 출력 끝 100줄, B50의 컬렉션 검사와 syntax-check 결과(ok), 결과물 이름(`bp-<BP버전>-ol<OS>-b<빌드>.qcow2`)과 `.sha256`.
 
 통과 기준:
 - B50 "collection bundle" 검사와 `firstboot.yml`·`cluster-join.yml` syntax-check가 ok.
 - B70 뒤 `systemctl list-unit-files --state=enabled`에 BP·DB 서비스가 없고 `bp-firstboot.service`만 enabled.
-- `sha256sum -c bp-<버전>.qcow2.sha256` 일치.
+- `sha256sum -c bp-<BP버전>-ol<OS>-b<빌드>.qcow2.sha256` 일치. 아래에서 `<이미지>`는 이 qcow2 경로입니다.
 
 ## 2. T-13 봉인 확인 (이미지 2개 동시 부팅)
 
@@ -58,13 +58,17 @@ tools/bundle-collections.sh verify
    bp-validate answer.yaml                       # ERROR 0건
    tools/make-seed-iso answer.yaml secrets.input.yaml --out seeds/ --only <db1 이름> --only <db2 이름>
    ```
-   암호문구 경로로 시험하려면 `secrets.input.yaml` 대신 seed 폴더에 `site-passphrase` 파일(암호문구 1줄)을 넣어 ISO를 만듭니다(D-43). 배포 관리자 KVM 경로가 이 방식입니다.
+   암호문구 경로로 시험하려면 secrets 파일 대신 암호문구 1줄이 든 파일(0600)을 `--passphrase-file`로 줍니다(D-43, seed의 `site-passphrase` 파일이 됨). 배포 관리자 KVM 경로가 이 방식입니다.
+   ```bash
+   tools/make-seed-iso answer.yaml --passphrase-file ./site-passphrase.txt --out seeds/ --only <db1 이름> --only <db2 이름>
+   ```
+   만들어지는 ISO 이름은 `seeds/seed-<호스트명>.iso`입니다.
 2. 같은 qcow2를 백킹으로 디스크 2개를 만들고 각 VM에 자기 seed ISO를 붙여 **동시에** 켭니다.
    ```bash
-   qemu-img create -f qcow2 -F qcow2 -b /var/lib/libvirt/images/bp-<버전>.qcow2 db1.qcow2
-   qemu-img create -f qcow2 -F qcow2 -b /var/lib/libvirt/images/bp-<버전>.qcow2 db2.qcow2
+   qemu-img create -f qcow2 -F qcow2 -b <이미지> db1.qcow2
+   qemu-img create -f qcow2 -F qcow2 -b <이미지> db2.qcow2
    virt-install --name db1 --memory 8192 --vcpus 4 --import --disk db1.qcow2 \
-     --disk seeds/<db1>.iso,device=cdrom --network bridge=br0 --os-variant generic --noautoconsole
+     --disk seeds/seed-<db1 이름>.iso,device=cdrom --network bridge=br0 --os-variant generic --noautoconsole
    # db2도 같은 방식
    ```
 3. 첫 부팅 직후(F45 전) 서비스 상태: `systemctl --type=service --state=running | grep -E 'maria|mongo|redis|nginx|servicepattern'`가 비어 있고 `bp-firstboot`만 실행 중.
@@ -86,13 +90,13 @@ tools/bundle-collections.sh verify
 ### 3-1. 명령행 경로
 
 1. `examples/answer-single.yaml`을 복사해 IP·게이트웨이·DNS·NTP·`public_hostname`을 랩 값으로 바꾸고 `bp-validate answer.yaml`.
-2. seed ISO를 만들고(암호문구 경로면 `site-passphrase` 파일) VM을 만듭니다. 사양은 catalog `aio` 기본값 이상.
+2. seed ISO를 만들고(암호문구 경로면 secrets 파일 대신 `--passphrase-file <파일>`) VM을 만듭니다. 사양은 catalog `aio` 기본값 이상.
    ```bash
    tools/make-seed-iso answer.yaml secrets.input.yaml --out seeds/
-   qemu-img create -f qcow2 -F qcow2 -b /var/lib/libvirt/images/bp-<버전>.qcow2 bp-aio.qcow2
+   qemu-img create -f qcow2 -F qcow2 -b <이미지> bp-aio.qcow2
    qemu-img create -f qcow2 bp-aio-data.qcow2 100G          # 데이터 디스크를 쓸 때만
    virt-install --name bp-aio --memory 16384 --vcpus 8 --cpu host-model --import \
-     --disk bp-aio.qcow2 --disk bp-aio-data.qcow2 --disk seeds/bp-aio.iso,device=cdrom \
+     --disk bp-aio.qcow2 --disk bp-aio-data.qcow2 --disk seeds/seed-bp-aio.iso,device=cdrom \
      --network bridge=br0 --os-variant generic --noautoconsole
    ```
 3. 콘솔(`virsh console bp-aio`)이나 SSH로 진행을 봅니다: `bp-status`(사람용), `bp-status --json`.
@@ -100,8 +104,9 @@ tools/bundle-collections.sh verify
    - first-boot F00~F90이 `done`, F90 뒤 약 15초 후 재부팅(D-47).
    - 재부팅 뒤 `bp-cluster-join-local.service`가 `bp-cluster-join --local`로 **J20, J40, J50, J60, J70**을 실행(D-42).
    - J70에서 멈춤: `bp-status`의 overall `waiting_operator`, 종료 코드 7, `/var/lib/bp-deploy/hc-checklist.md` 생성.
-5. `/var/lib/bp-deploy/hc-checklist.md`대로 Service Provider에서 호스트 등록을 하고 `bp-cluster-join --confirm hc`(J80, J90).
-6. 로그인 확인(설치 가이드 "로그인 확인"): Service Provider 로그인, Agent Desktop(`https://<public_hostname>/agentdesktop`) 로그인, 내선 8001 안내멘트.
+5. `/var/lib/bp-deploy/hc-checklist.md`대로 Service Provider에서 호스트 등록을 하고 `bp-cluster-join --local --confirm hc`(J80, J90).
+6. 정리(설계서 "현장 실행 순서" 6): seed ISO를 분리하고 KVM 호스트에서 지웁니다(`virsh change-media bp-aio sda --eject` 등, 장치 이름은 `virsh domblklist bp-aio`로 확인). 암호문구 평문이 들어 있으므로 반드시 지웁니다(OI-47).
+7. 로그인 확인(설치 가이드 "로그인 확인"): Service Provider 로그인, Agent Desktop(`https://<public_hostname>/agentdesktop`) 로그인, 내선 8001 안내멘트.
 
 ### 3-2. 배포 관리자 경로(선택, exe 빌드 후)
 
@@ -114,7 +119,7 @@ tools/bundle-collections.sh verify
 | T-19 실서버 | J70 대기 상태에서 `bp-firstboot --rerun F10,F15,F20,F25,F30,F35,F40,F45,F50,F55,F60,F65,F70,F75,F80` | 모든 단계 changed 0. redis.conf·sentinel.conf mtime 그대로 |
 | F80 보호 | 위 재실행에서 F80 | 마커로 건너뜀. 마커를 지우면 `[E8]`, 종료 코드 8 |
 | J70 대기 중 재부팅 | `reboot` | join-local이 ansible을 돌리지 않고 7로 끝나고 BP가 재시작되지 않음(D-50) |
-| first-boot 실패 뒤 재개 | 실습용 VM에서 F45 전에 mariadb 바이너리 이름을 바꿔 실패시킨 뒤 원복, 재부팅 | F45부터 이어서 실행(unit Condition 제거, qa M2) |
+| first-boot 실패 뒤 재개 | 실습용 VM에서 F45 전에 mariadb 바이너리 이름을 바꿔 실패시킨 뒤 원복, 재부팅 | `bp-firstboot.service`가 다시 돌아 F00부터 실행하되 끝난 단계는 changed 0, F45부터 실제 작업 후 F90 `done`(unit Condition 제거, qa M2) |
 | 비밀값 | `grep -rF '<암호문구 일부>' /var/log/bp-deploy /var/lib/bp-deploy/report.json /var/lib/bp-deploy/state` | 0건(T-05) |
 
 ## 4. 2단계에서 모의로만 확인한 항목 (랩에서 볼 것)

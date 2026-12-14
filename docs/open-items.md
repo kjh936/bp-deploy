@@ -65,3 +65,4 @@
 - [ ] OI-44 "실패한 VM만 다시 만들기"로 같은 IP에 VM을 다시 만들면 컨트롤러 known_hosts 때문에 J00이 실패 — 3단계 정리 기능에서 해당 항목 삭제 절차 필요
 - [ ] OI-45 add-node.yml(3단계)에 증설 대상 노드 목록 변수(`bp_add_nodes` 등)가 계약에 없음
 - [ ] OI-46 도구 자체 경로·이름(`/var/lib/bp-deploy/markers`, `/var/lib/bp-deploy/generated`, `virt-install --os-variant generic`)을 설계서에 적을지
+- [ ] OI-47 배포 관리자가 KVM seed ISO(암호문구 평문 `site-passphrase` 포함, D-43)를 cluster-join(J90) 뒤 자동으로 분리·삭제하지 않음 — 3단계 정리 기능에서 구현. 그전까지 T-06 절차의 수동 분리·삭제
