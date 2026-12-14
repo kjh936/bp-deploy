@@ -372,7 +372,7 @@ def test_hc_confirm_without_job_checks_bp_status(client, app, vms, ready):
     assert client.post("/api/hc-confirm").status_code == 409
     vm.status = status_json("waiting_operator", "J70", phase="cluster-join")
     hc = wait_job(app, client.post("/api/hc-confirm"))
-    assert hc["state"] == "succeeded" and vm.calls[-1] == ["bp-cluster-join", "--confirm", "hc"]
+    assert hc["state"] == "succeeded" and vm.calls[-1] == ["bp-cluster-join", "--local", "--confirm", "hc"]
 
 
 def test_ha_join_retry_from_step_allowed_after_controller_join_failed(client, app, vms, ready):

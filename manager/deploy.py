@@ -387,8 +387,11 @@ class DeployService:
                 )  # fmt: skip
             target = None
 
+        project = self.project()
+        argv = ["bp-cluster-join", "--local", "--confirm", "hc"] if project.topology == "single" else ["bp-cluster-join", "--confirm", "hc"]
+
         def run(ctx: JobContext) -> dict[str, Any]:
-            rc = self._controller_run(ctx, ["bp-cluster-join", "--confirm", "hc"])
+            rc = self._controller_run(ctx, argv)
             if rc != 0:
                 raise failure(rc)
             if target is not None:
