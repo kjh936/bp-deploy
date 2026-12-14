@@ -1,6 +1,8 @@
 ---
 # J20 bp_join_mongo_rs defaults (design J20, "재시도와 대기": rs.status() 5 s apart, 120 s at most).
-bp_join_mongo_rs_port: 27017
+bp_join_mongo_rs_catalog_dir: "{{ bp_catalog_dir | default(playbook_dir ~ '/../../catalog') }}"
+bp_join_mongo_rs_catalog: "{{ lookup('ansible.builtin.file', bp_join_mongo_rs_catalog_dir ~ '/roles.yaml') | from_yaml }}"
+bp_join_mongo_rs_port: "{{ bp_join_mongo_rs_catalog.roles.mongo.wait_ports[0] }}"
 bp_join_mongo_rs_login_host: localhost
 bp_join_mongo_rs_mongosh: mongosh
 # rs.status() convergence: 25 polls, 5 s apart.

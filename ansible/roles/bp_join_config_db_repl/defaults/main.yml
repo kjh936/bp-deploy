@@ -7,7 +7,8 @@ bp_join_config_db_repl_catalog: "{{ lookup('ansible.builtin.file', bp_join_confi
 bp_join_config_db_repl_config_server_unit: "{{ bp_join_config_db_repl_catalog.roles['config-server'].bp_autostart[0] }}"
 bp_join_config_db_repl_portal_unit: "{{ bp_join_config_db_repl_catalog.roles['web'].bp_autostart[0] }}"
 # MariaDB client access on the DB hosts. The root password goes into a 0600 option file, never onto a command line.
-bp_join_config_db_repl_socket: /var/lib/mysql/mysql.sock
+# TODO(BP 확인) socket file name mysql.sock is the MariaDB default; the directory is catalog data_paths.mysql.
+bp_join_config_db_repl_socket: "{{ bp_join_config_db_repl_catalog.data_paths.mysql }}/mysql.sock"
 bp_join_config_db_repl_user: root
 bp_join_config_db_repl_replicator: replicator
 bp_join_config_db_repl_databases: [sp_config, sp_reporting]

@@ -12,9 +12,11 @@ import json
 import os
 import shutil
 import stat
+import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 pytest.importorskip("ansible.plugins.callback")  # not the repo directory ansible/
 pytestmark = pytest.mark.skipif(shutil.which("ansible-playbook") is None, reason="ansible-playbook is not installed")
@@ -359,3 +361,47 @@ def test_j30_stops_when_redis_is_not_healthy(env: Env, tmp_path: Path, kwargs: d
     assert err["exit_code"] == 4
     assert needle in err["message"]
     assert "J30" in err["hint"]
+
+
+# ---------------------------------------------------------------------------------------- J20 single (D-42)
+
+
+def test_j20_single_lists_the_initiate_task_and_has_one_member_without_arbiter(env: Env) -> None:
+    """single --local runs J20: one member, no arbiter, empty add-loop, port from the catalog."""
+    proc = env.run_cluster_join(single_inventory(env), "--tags", "J20", "--list-tasks")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "Initiate the replica set with the first member" in proc.stdout
+
+    defaults = ROOT / "ansible" / "roles" / "bp_join_mongo_rs" / "defaults" / "main.yml"
+    play = (
+        "---\n- hosts: bp_self\n  gather_facts: false\n  vars_files: [" + str(defaults) + "]\n  tasks:\n"
+        "    - ansible.builtin.assert:\n        that:\n"
+        "          - bp_join_mongo_rs_port | int == 27017\n"
+        "          - bp_join_mongo_rs_members == ['n1:27017']\n"
+        "          - bp_join_mongo_rs_arbiter == ''\n"
+        "          - bp_join_mongo_rs_expected | int == 1\n"
+        "          - (range(1, bp_join_mongo_rs_members | length) | list) == []\n"
+    )
+    inv = env.work / "inv-j20.yml"
+    inv.write_text(yaml.safe_dump(single_inventory(env)), encoding="utf-8")
+    pb = env.work / "j20-check.yml"
+    pb.write_text(play, encoding="utf-8")
+    run = subprocess.run(  # noqa: S603
+        ["ansible-playbook", "-i", str(inv), str(pb)],  # noqa: S607
+        env=env.environ(),
+        cwd=str(env.work),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+def test_catalog_derived_defaults() -> None:
+    """L1/L2: socket, key directory and ports come from the catalog, not from literals in the roles."""
+    roles = ROOT / "ansible" / "roles"
+    for name in ("bp_join_config_db_repl", "bp_join_reporting_db_repl"):
+        text = (roles / name / "defaults" / "main.yml").read_text(encoding="utf-8")
+        assert "data_paths.mysql" in text, name
+    assert "dirname" in (roles / "bp_join_users_auth" / "defaults" / "main.yml").read_text(encoding="utf-8")
+    assert "27017" not in (roles / "bp_join_post_verify" / "tasks" / "main.yml").read_text(encoding="utf-8")

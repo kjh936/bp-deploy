@@ -117,6 +117,22 @@ def test_success_writes_state_report_log_console_issue(env: Env) -> None:
     assert "[cluster-join] 완료" in issue
 
 
+@pytest.mark.parametrize(
+    ("mode", "needle"),
+    [("single", "재부팅 뒤 cluster-join이 자동 실행"), ("ha", "컨트롤러에서 'bp-cluster-join'")],
+)
+def test_firstboot_success_block_has_node_fingerprint_and_next_step(env: Env, mode: str, needle: str) -> None:
+    gv = env.etc / "group_vars" / "all.yml"
+    gv.write_text(gv.read_text(encoding="utf-8") + f"bp_mode: {mode}\n", encoding="utf-8")
+    proc = env.run(play(env, OK_TASKS), name="firstboot")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    issue = env.issue.read_text(encoding="utf-8")
+    assert "[firstboot] 완료" in issue
+    assert "노드: bp-db1" in issue
+    assert "사이트 지문: 3fa91c0d" in issue
+    assert needle in issue
+
+
 def test_attempts_increase_and_changed_is_last_run(env: Env) -> None:
     assert env.run(play(env, OK_TASKS)).returncode == 0
     second = OK_TASKS.replace("changed_when: true", "changed_when: false")

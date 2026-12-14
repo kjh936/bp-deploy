@@ -13,7 +13,7 @@
 - name: Check the MongoDB replica set again
   community.mongodb.mongodb_status:
     login_host: localhost
-    login_port: 27017
+    login_port: "{{ bp_join_post_verify_mongo_port }}"
     login_user: "{{ bp_join_post_verify_mongo_user if (bp_options.mongo_auth | default(false)) else omit }}"
     login_password: "{{ bp_secrets.mongo.password if (bp_options.mongo_auth | default(false)) else omit }}"
     replica_set: "{{ bp_mongo.replset }}"

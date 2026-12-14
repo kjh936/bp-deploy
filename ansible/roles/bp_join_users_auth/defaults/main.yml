@@ -8,9 +8,8 @@ bp_join_users_auth_port_wait: "{{ bp_join_users_auth_catalog.port_wait }}"
 bp_join_users_auth_nginx_unit: "{{ bp_join_users_auth_catalog.roles.web.services[0] }}"
 bp_join_users_auth_owner: spuser
 bp_join_users_auth_group: spuser
-# TODO(BP 확인) Users Auth key directory. F60 (bp_users_auth) must write the keys to the same place; the file names
-# are the ones in catalog/roles.yaml (auth-private.pem, auth-public.pem). [추정] directory = users-auth.cfg directory.
-bp_join_users_auth_key_dir: /usr/lib/servicepattern/conf
+# Key directory = dirname of the catalog users-auth.cfg path, the same calculation as F60 (bp_users_auth_key_dir).
+bp_join_users_auth_key_dir: "{{ bp_join_users_auth_catalog.roles['users-auth'].configs[0] | dirname }}"
 bp_join_users_auth_private_name: auth-private.pem
 bp_join_users_auth_public_name: auth-public.pem
 bp_join_users_auth_server_pem: /etc/servicepattern/server.pem

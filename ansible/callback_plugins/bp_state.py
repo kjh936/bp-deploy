@@ -145,6 +145,12 @@ def read_env_file_value(path, key):
     return None
 
 
+def group_mode_is_single(etc_dir):
+    """True when group_vars/all.yml says bp_mode: single (the console hint differs for single and ha)."""
+    data = read_yaml(os.path.join(etc_dir, "group_vars", "all.yml"))
+    return isinstance(data, dict) and data.get("bp_mode") == "single"
+
+
 class Masker:
     """Replaces known secret values with *** (T-05). Values come from ansible-secrets.yml."""
 
@@ -685,6 +691,16 @@ class CallbackModule(CallbackBase):
                 lines.append("노드: {}".format(report["node_name"]))
             if report.get("site_fingerprint"):
                 lines.append("사이트 지문: {}".format(report["site_fingerprint"]))
+            if self.phase == "firstboot":
+                single = group_mode_is_single(self.etc_dir)
+                lines.append(
+                    "다음 할 일: "
+                    + (
+                        "재부팅 뒤 cluster-join이 자동 실행됩니다. 'bp-status'로 진행을 확인하세요."
+                        if single
+                        else "모든 노드 first-boot가 끝나면 컨트롤러에서 'bp-cluster-join'을 실행하세요."
+                    )
+                )
         return self._text("\n".join(lines))
 
     def _update_issue(self, block):

@@ -3,7 +3,7 @@
 # deploy key. Tags are step IDs. bin/bp-cluster-join passes:
 #   normal run        all tags up to J70 (J70 stops with exit code 7 and waits for the operator)
 #   --confirm hc      --tags J80,J90
-#   --local (single)  --tags J40,J50,J60,J70 (plus J20 for the one-member replica set, see the report)
+#   --local (single)  --tags J20,J40,J50,J60,J70 (D-42: it initiates the one-member replica set, no arbiter)
 #   --from <step>     the tags from that step on
 # bp_force (-e) lists steps that may do irreversible work (J10 dump and restore).
 # Plays that need nodes in parallel use `hosts: all`; everything else runs once on the controller (`bp_self`) and
