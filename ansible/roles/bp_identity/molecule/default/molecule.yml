@@ -12,7 +12,15 @@ platforms:
     image: oraclelinux:9
     pull: false
     pre_build_image: true
-    privileged: true
+    # No privileged mode (qa M1): privileged + systemd-timedated moved the host clock.
+    # SYS_TIME is not in Docker's default capability set and is never added here.
+    capabilities:
+      - SYS_ADMIN
+    security_opts:
+      - apparmor=unconfined
+    tmpfs:
+      - /run
+      - /tmp
     cgroupns_mode: host
     command: /sbin/init
     volumes:

@@ -7,7 +7,8 @@
   connection: local
   gather_facts: true
   vars_files:
-    - /etc/bp-deploy/ansible-secrets.yml  # computed by Python F05, mode 0600
+    # computed by Python F05, mode 0600. bp_secrets_file lets a test bench use another path.
+    - "{{ bp_secrets_file | default('/etc/bp-deploy/ansible-secrets.yml') }}"
   roles:
     - {role: bp_identity, tags: [F10]}      # hostname, /etc/hosts, deploy_ssh key
     - {role: bp_network, tags: [F15]}       # nmcli static IP
@@ -40,4 +41,4 @@
     - role: bp_dbcreate
       tags: [F80]
       when: bp_run_dbcreate | bool
-    - {role: bp_finalize, tags: [F90]}      # banner, unit switches, reboot
+    - {role: bp_finalize, tags: [F90]}      # unit switches, old banner removal, reboot

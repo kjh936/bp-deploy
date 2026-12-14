@@ -58,10 +58,10 @@
       set -e
       umask 077
       tmp=$(mktemp -d)
+      trap 'rm -rf "$tmp"' EXIT
       openssl req -x509 -newkey rsa:{{ bp_config_selfsigned_bits }} -nodes -days {{ bp_config_selfsigned_days }} \
         -subj "/CN={{ bp_public_hostname }}" -keyout "$tmp/key.pem" -out "$tmp/cert.pem"
       cat "$tmp/key.pem" "$tmp/cert.pem" > "{{ bp_config_dir }}/server.pem"
-      rm -rf "$tmp"
       chown {{ bp_config_owner }}:{{ bp_config_group }} "{{ bp_config_dir }}/server.pem"
       chmod {{ bp_config_pem_mode }} "{{ bp_config_dir }}/server.pem"
     creates: "{{ bp_config_dir }}/server.pem"

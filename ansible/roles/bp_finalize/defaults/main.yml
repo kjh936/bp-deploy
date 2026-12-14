@@ -4,6 +4,7 @@ bp_finalize_firstboot_unit: bp-firstboot.service
 bp_finalize_join_local_unit: bp-cluster-join-local.service
 bp_finalize_state_dir: /var/lib/bp-deploy/state
 bp_finalize_marker_dir: /var/lib/bp-deploy/markers
+# Old banner file (D-47): F90 only deletes it now; the console text is the bp_state callback's /etc/issue block.
 bp_finalize_banner: /etc/issue.d/50-bp-deploy.issue
 # Reboot at the end (design F90). Molecule and dry runs set this to false.
 bp_finalize_reboot: true

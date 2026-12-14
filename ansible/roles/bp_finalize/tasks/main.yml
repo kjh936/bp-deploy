@@ -12,14 +12,11 @@
     - "{{ bp_finalize_marker_dir }}"
   tags: [F90]
 
-- name: Write the console banner
-  ansible.builtin.template:
-    src: issue.j2
-    dest: "{{ bp_finalize_banner }}"
-    owner: root
-    group: root
-    mode: "0644"
-    backup: true
+# D-47: the console text is the /etc/issue block of the bp_state callback. Older versions wrote this file.
+- name: Remove the old console banner file
+  ansible.builtin.file:
+    path: "{{ bp_finalize_banner }}"
+    state: absent
   tags: [F90]
 
 - name: Do not run first-boot again at the next boot
@@ -55,7 +52,7 @@
     bp_finalize_join_state: "{{ bp_finalize_enabled.results[1].status.UnitFileState | default('none') }}"
   tags: [F90]
 
-- name: Check the unit switches and the banner
+- name: Check the unit switches and that the old banner is gone
   ansible.builtin.assert:
     that:
       - bp_finalize_first_state != 'enabled'
@@ -66,6 +63,22 @@
       {{ bp_finalize_join_local_unit }}: {{ bp_finalize_join_state }}).
       왜: systemctl enable/disable이 적용되지 않았습니다.
       다음 할 일: 'systemctl status {{ bp_finalize_firstboot_unit }}'를 확인한 뒤 'bp-firstboot --rerun F90'을 실행하세요.
+  tags: [F90]
+
+- name: Look for the old banner file again
+  ansible.builtin.stat:
+    path: "{{ bp_finalize_banner }}"
+  register: bp_finalize_banner_seen
+  tags: [F90]
+
+- name: Check that the old banner file is gone
+  ansible.builtin.assert:
+    that: not bp_finalize_banner_seen.stat.exists
+    quiet: true
+    fail_msg: |-
+      무엇이: {{ bp_finalize_banner }}을(를) 지우지 못했습니다.
+      왜: 콘솔 표시는 /etc/issue 블록 하나로 통일되었습니다(D-47).
+      다음 할 일: 파일을 직접 지운 뒤 'bp-firstboot --rerun F90'을 실행하세요.
   tags: [F90]
 
 - name: Look for an earlier reboot request

@@ -7,9 +7,13 @@ bp_identity_machine_id_file: /etc/machine-id
 bp_identity_ssh_host_key_marker: /etc/ssh/ssh_host_ed25519_key
 # Container test benches bind-mount /etc/hosts, so an atomic rename fails there. Keep false on real VMs.
 bp_identity_unsafe_writes: false
-# deploy_ssh public key restriction: from="<cluster_cidr>" [추정: 운영 보안 정책에 맞게 조정] (OI-13)
+# deploy_ssh public key restriction [추정: 운영 보안 정책에 맞게 조정] (OI-13).
+# D-44: off by default (the install PC is usually outside cluster_cidr). "" = no option;
+# a CIDR list string such as "10.0.6.0/24,10.0.7.5" becomes from="...".
 bp_identity_authorized_user: root
-bp_identity_authorized_key_options: 'from="{{ bp_cluster_cidr }}"'
+bp_identity_authorized_key_from: ""
+bp_identity_authorized_key_options: >-
+  {{ ('from="' ~ bp_identity_authorized_key_from ~ '"') if bp_identity_authorized_key_from else omit }}
 bp_identity_private_key_path: "{{ ansible_ssh_private_key_file | default('/etc/bp-deploy/ssh/deploy_ed25519') }}"
 bp_identity_private_key_dir_mode: "0700"
 bp_identity_names: "{{ bp_hosts | map(attribute='name') | list }}"

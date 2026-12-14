@@ -10,13 +10,13 @@ upstream {{ upstream.name }} {
 {% endfor %}
 
 server {
-    listen 80;
+    listen {{ bp_web_http_port }};
     server_name {{ bp_public_hostname }};
     return 301 https://$host$request_uri;
 }
 
 server {
-    listen 443 ssl;
+    listen {{ bp_web_https_port }} ssl;
     server_name {{ bp_public_hostname }};
     ssl_certificate {{ bp_web_pem }};
     ssl_certificate_key {{ bp_web_pem }};

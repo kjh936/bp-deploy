@@ -16,6 +16,12 @@
         state: directory
         mode: "0755"
 
+    - name: Leave an old banner file that F90 must delete
+      ansible.builtin.copy:
+        dest: /etc/issue.d/50-bp-deploy.issue
+        content: old banner
+        mode: "0644"
+
     - name: Enable bp-firstboot
       ansible.builtin.systemd:
         name: bp-firstboot

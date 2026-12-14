@@ -21,7 +21,9 @@
 
 - name: Set the Sentinel values that differ
   ansible.builtin.command:
-    argv: "{{ bp_redis_sentinel_cli + ['SENTINEL', 'CONFIG', 'SET', item.item.key | string, item.item.value | string] }}"
+    argv: "{{ bp_redis_sentinel_cli + ['-x', 'SENTINEL', 'CONFIG', 'SET', item.item.key | string] }}"
+    stdin: "{{ item.item.value | string }}"
+    stdin_add_newline: false
   environment:
     REDISCLI_AUTH: "{{ bp_secrets.redis.admin_password }}"
   loop: "{{ bp_redis_sentinel_current.results }}"
@@ -60,7 +62,9 @@
 # hence changed_when is false. A different password is applied silently.
 - name: Make sure the master credentials are set
   ansible.builtin.command:
-    argv: "{{ bp_redis_sentinel_cli + ['SENTINEL', 'SET', bp_redis.master_name | string, item.key | string, item.value | string] }}"
+    argv: "{{ bp_redis_sentinel_cli + ['-x', 'SENTINEL', 'SET', bp_redis.master_name | string, item.key | string] }}"
+    stdin: "{{ item.value | string }}"
+    stdin_add_newline: false
   environment:
     REDISCLI_AUTH: "{{ bp_secrets.redis.admin_password }}"
   loop:

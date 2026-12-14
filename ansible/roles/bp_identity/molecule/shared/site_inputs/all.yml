@@ -4,7 +4,7 @@ bp_schema_version: 1
 bp_site_name: molecule
 bp_mode: single
 bp_version: 5.0.0
-bp_timezone: Asia/Seoul
+bp_timezone: UTC
 bp_domain: example.test
 bp_search_domain: null
 bp_ntp_servers: [ntp1.example.test, ntp2.example.test]

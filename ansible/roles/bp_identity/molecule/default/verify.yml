@@ -21,7 +21,8 @@
     - name: Check results
       ansible.builtin.assert:
         that:
-          - (bp_identity_mol_keys.content | b64decode) is search('from="10.0.6.0/24" ssh-ed25519')
+          - (bp_identity_mol_keys.content | b64decode) is search('(?m)^ssh-ed25519 ')
+          - (bp_identity_mol_keys.content | b64decode) is not search('from=')
           - bp_identity_mol_priv.stat.mode == '0600'
           - (bp_identity_mol_hosts.content | b64decode) is search('10.0.6.11   bp-node1 bp-node1.example.test')
           - (bp_identity_mol_hosts.content | b64decode) is not search('127.0.0.1 +bp-node1')

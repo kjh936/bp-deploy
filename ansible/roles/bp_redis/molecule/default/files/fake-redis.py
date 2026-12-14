@@ -2,7 +2,8 @@
 """Molecule stand-in for redis-server, redis-sentinel and redis-cli (RESP subset).
 
   fake-redis.py server PORT CONF [sentinel]   a server that reads CONF and keeps CONFIG in memory
-  fake-redis.py cli [--user U] [-p PORT] [-h HOST] [--no-auth-warning] COMMAND...   (REDISCLI_AUTH = password)
+  fake-redis.py cli [--user U] [-p PORT] [-h HOST] [--no-auth-warning] [-x] COMMAND...   (REDISCLI_AUTH = password;
+                                                       -x appends all of stdin as the last argument)
 """
 import os
 import socket
@@ -35,7 +36,7 @@ def read_reply(f):
 
 
 def cli(argv):
-    user, port, host, rest = "default", 6379, "127.0.0.1", []
+    user, port, host, rest, last_from_stdin = "default", 6379, "127.0.0.1", [], False
     i = 0
     while i < len(argv):
         if argv[i] == "--user":
@@ -46,8 +47,12 @@ def cli(argv):
             host, i = argv[i + 1], i + 2
         elif argv[i] == "--no-auth-warning":
             i += 1
+        elif argv[i] == "-x":
+            last_from_stdin, i = True, i + 1
         else:
             rest, i = argv[i:], len(argv)
+    if last_from_stdin:
+        rest = rest + [sys.stdin.read()]
     conn = socket.create_connection((host, port), timeout=5)
     f = conn.makefile("rwb")
     password = os.environ.get("REDISCLI_AUTH")

@@ -18,9 +18,15 @@
         - /usr/lib/servicepattern/conf/users-auth.cfg
         - /etc/nginx/conf.d/servicepattern.conf
         - /var/lib/bp-deploy/markers/F80.done
-        - /etc/issue.d/50-bp-deploy.issue
       register: bp_finalize_mol_files
+
+    - name: Look for the old banner
+      ansible.builtin.stat:
+        path: /etc/issue.d/50-bp-deploy.issue
+      register: bp_finalize_mol_banner
 
     - name: Check
       ansible.builtin.assert:
-        that: bp_finalize_mol_files.results | selectattr('stat.exists') | list | length == 12
+        that:
+          - bp_finalize_mol_files.results | selectattr('stat.exists') | list | length == 11
+          - not bp_finalize_mol_banner.stat.exists

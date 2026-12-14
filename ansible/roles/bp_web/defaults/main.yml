@@ -5,6 +5,12 @@ bp_web_catalog: "{{ lookup('ansible.builtin.file', bp_web_catalog_file) | from_y
 bp_web_conf_dir: /etc/nginx/conf.d
 bp_web_nginx_conf: "{{ bp_web_catalog.roles.web.configs[0] }}"
 bp_web_nginx_ports: "{{ bp_web_catalog.roles.web.nginx_upstream_ports }}"
+# Public listen ports: the tcp ports of firewall.by_role.web in the catalog (lowest = HTTP redirect, highest = HTTPS).
+bp_web_public_ports: >-
+  {{ bp_web_catalog.firewall.by_role.web | selectattr('proto', 'equalto', 'tcp')
+     | map(attribute='port') | map('int') | sort | list }}
+bp_web_http_port: "{{ bp_web_public_ports | first }}"
+bp_web_https_port: "{{ bp_web_public_ports | last }}"
 bp_web_users_auth_port: "{{ bp_web_catalog.roles['users-auth'].port }}"
 bp_web_keepalived_conf: "{{ bp_web_catalog.roles.vrrp.configs[0] }}"
 bp_web_pem: /etc/servicepattern/server.pem

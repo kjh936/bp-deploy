@@ -12,15 +12,30 @@ platforms:
     image: oraclelinux:9
     pull: false
     pre_build_image: true
-    privileged: true
+    # No privileged mode (qa M1): privileged + systemd-timedated moved the host clock.
+    # SYS_TIME is not in Docker's default capability set and is never added here.
+    capabilities:
+      - SYS_ADMIN
+    security_opts:
+      - apparmor=unconfined
+    tmpfs:
+      - /run
+      - /tmp
+      - /data
+    # /proc/sys is read-only without privileged: the network-namespaced values F25 wants are set when the container is created,
+    # so the role only reads and checks them here. The apply path (sysctl -w) is covered by the lab test.
+    sysctls:
+      net.ipv4.tcp_syn_retries: 2
+      net.ipv4.ip_local_reserved_ports: "45000-45500"
+      net.ipv4.tcp_keepalive_time: 7000
     cgroupns_mode: host
     command: /sbin/init
     volumes:
       - /sys/fs/cgroup:/sys/fs/cgroup:rw
-    tmpfs:
-      - /data
 provisioner:
   name: ansible
+  options:
+    extra-vars: "bp_secrets_file=${MOLECULE_EPHEMERAL_DIRECTORY}/ansible-secrets.yml"
   env:
     ANSIBLE_ROLES_PATH: ${MOLECULE_PROJECT_DIRECTORY}/..
     ANSIBLE_COLLECTIONS_PATH: ${MOLECULE_PROJECT_DIRECTORY}/../bp_mariadb/molecule/fake_collections:${HOME}/.ansible/collections

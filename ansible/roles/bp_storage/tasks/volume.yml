@@ -24,11 +24,20 @@
              | selectattr('value.removable', 'equalto', '0')
              | map(attribute='key') | map('regex_replace', '^', '/dev/') | list
              | difference(bp_storage_mount_sources)
-             | difference(bp_storage_used) | sort }}
+             | difference(bp_storage_used) | sort
+             if not bp_storage_in_container else [] }}
 
     - name: Choose the device
       ansible.builtin.set_fact:
         bp_storage_device: "{{ bp_storage_volume.device | default(bp_storage_spare | first | default('')) }}"
+
+    - name: Refuse to touch a device from inside a container
+      ansible.builtin.fail:
+        msg: |-
+          무엇이: 컨테이너 안에서는 디스크를 포맷하거나 마운트하지 않습니다({{ bp_storage_device }}).
+          왜: 컨테이너의 /sys/block은 호스트 디스크를 보여 주므로 호스트 디스크를 망가뜨릴 수 있습니다.
+          다음 할 일: 실제 VM에서 실행하세요(테스트에서는 volumes[].device를 지정하지 마세요).
+      when: bp_storage_device != '' and bp_storage_in_container
 
     - name: Warn that there is no spare disk for the automatic data volume
       ansible.builtin.debug:
