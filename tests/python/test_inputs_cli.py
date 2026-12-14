@@ -368,3 +368,22 @@ def test_argparse_usage_error_exits_3() -> None:
         with pytest.raises(SystemExit) as exc:
             main(argv)
         assert exc.value.code == EXIT_NO_INPUT
+
+
+def test_seed_device_mount_failure_keeps_retrying_and_is_named() -> None:
+    def runner(cmd):
+        if cmd[0] == "blkid":
+            return (0, "/dev/sr0\n") if cmd[-1] == "cidata" else (2, "")
+        if cmd[0] == "mount":
+            return 32, ""
+        return no_system(cmd)
+
+    sleeps: list[float] = []
+    with pytest.raises(BpError) as exc:
+        # OVF input is complete, but the seed device exists: seed has priority, so it is not skipped
+        inputs.collect_inputs(
+            ovf_xml=OVF_XML.read_text(), runner=runner, catalog=CATALOG, retries=3, interval=1, sleep=sleeps.append
+        )
+    assert exc.value.code == EXIT_NO_INPUT
+    assert "/dev/sr0 장치는 있으나 마운트 실패" in exc.value.hint
+    assert sleeps == [1, 1]

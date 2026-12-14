@@ -65,6 +65,8 @@ PLAIN_SECRET_KEYS = (
     ("elastic", "elastic_sync_password"),
 )
 ENC_KEY_MAX = 81
+# lowercase RFC 1123 label; same rule as manager/project.py SITE_NAME_RE (copied, not imported)
+SITE_NAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 
 
 @dataclass(frozen=True)
@@ -248,6 +250,14 @@ def _v01_shape(ctx: _Ctx, answer: dict, cat: Catalog) -> None:
                 f"site.{key}가 비어 있거나 문자열이 아닙니다.",
                 '값을 문자열로 적으세요(예: "5.x.y").',
             )
+    name = site.get("name")
+    if isinstance(name, str) and name.strip() and not SITE_NAME_RE.match(name):
+        ctx.error(
+            "V-01",
+            "site.name",
+            f"site.name '{name}'이(가) 사이트 이름 규칙(소문자 RFC 1123 레이블)에 맞지 않습니다.",
+            "소문자 영문, 숫자, 하이픈만 쓰고 영숫자로 시작하고 끝나며 63자 이하로 적으세요(예: lab-seoul).",
+        )
     if not _is_tz(site.get("timezone")):
         ctx.error("V-01", "site.timezone", "site.timezone이 올바른 시간대 이름이 아닙니다.", "예: UTC, Asia/Seoul")
     ntp = site.get("ntp_servers")

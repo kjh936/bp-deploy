@@ -66,6 +66,7 @@ class Collected:
     passphrase_confirm: str | None = field(default=None, repr=False)
     wizard: bool = False
     ovf_node: dict = field(default_factory=dict)
+    input_findings: list = field(default_factory=list)  # (level, rule_id, path, message, hint) from OVF conversion
     sources: dict = field(
         default_factory=dict
     )  # {"node": "seed|ovf", "answer": ..., "secrets": "seed|passphrase|both"}
@@ -126,8 +127,13 @@ def find_seed_device(runner: Runner = default_runner) -> str | None:
 
 
 @contextlib.contextmanager
-def seed_mounted(runner: Runner = default_runner, mountpoint: str = SEED_MOUNT) -> Iterator[Path | None]:
-    """Mount the seed ISO read-only for the duration of the block; yields None when there is no seed ISO."""
+def seed_mounted(
+    runner: Runner = default_runner, mountpoint: str = SEED_MOUNT, failed: list[str] | None = None
+) -> Iterator[Path | None]:
+    """Mount the seed ISO read-only for the duration of the block; yields None when there is no seed ISO.
+
+    A device that exists but fails to mount is appended to `failed` (the caller keeps retrying: seed has priority).
+    """
     device = find_seed_device(runner)
     if device is None:
         yield None
@@ -136,6 +142,8 @@ def seed_mounted(runner: Runner = default_runner, mountpoint: str = SEED_MOUNT) 
     rc, _ = runner(["mount", "-o", "ro,nosuid,nodev", device, mountpoint])
     if rc != 0:
         # the device may not be ready yet: same as "no seed ISO", the caller retries (design: 30s x 10)
+        if failed is not None:
+            failed.append(device)
         yield None
         return
     try:
@@ -199,13 +207,13 @@ def _node_from_sources(seed: SeedData | None, ovf: OvfResult | None) -> tuple[di
 
 
 def _gather_once(
-    runner: Runner, catalog: Catalog, seed_dir: Path | str | None, ovf_xml: str | None
+    runner: Runner, catalog: Catalog, seed_dir: Path | str | None, ovf_xml: str | None, failed: list[str]
 ) -> tuple[SeedData | None, OvfResult | None, str]:
     seed: SeedData | None = None
     if seed_dir is not None:
         seed = read_seed_dir(seed_dir)
     else:
-        with seed_mounted(runner) as mounted:
+        with seed_mounted(runner, failed=failed) as mounted:
             if mounted is not None:
                 seed = read_seed_dir(mounted)
     ovf: OvfResult | None = None
@@ -234,8 +242,10 @@ def collect_inputs(
     """F00: gather node identity, answer file and secrets input. Raises BpError(EXIT_NO_INPUT) if incomplete."""
     cat = catalog if catalog is not None else load_catalog()
     missing: list[str] = []
+    mount_failed: list[str] = []
     for attempt in range(max(1, retries)):
-        seed, ovf, origin = _gather_once(runner, cat, seed_dir, ovf_xml)
+        mount_failed = []
+        seed, ovf, origin = _gather_once(runner, cat, seed_dir, ovf_xml, mount_failed)
         node, node_src = _node_from_sources(seed, ovf)
         answer: dict | None = None
         answer_src = None
@@ -252,7 +262,8 @@ def collect_inputs(
             missing.append("응답 파일(answer.yaml)")
         if secrets is None and not passphrase:
             missing.append("비밀 값(secrets.input.yaml 또는 사이트 암호문구)")
-        if not missing:
+        # a seed device that exists but cannot be mounted yet keeps the retry loop going (seed has priority)
+        if not missing and not mount_failed:
             assert answer is not None
             sec_src = (
                 "both" if (secrets is not None and passphrase) else ("seed" if secrets is not None else "passphrase")
@@ -266,14 +277,21 @@ def collect_inputs(
                 passphrase_confirm=ovf.passphrase_confirm if ovf is not None else None,
                 wizard=bool(ovf is not None and ovf.wizard and answer_src != "seed"),
                 ovf_node=dict(ovf.node) if ovf is not None else {},
+                input_findings=list(ovf.findings) if ovf is not None and answer_src != "seed" else [],
                 sources={"node": node_src, "answer": answer_src, "secrets": sec_src},
             )
         if attempt + 1 < retries:
             sleep(interval)
+    mount_note = ""
+    if mount_failed:
+        mount_note = f"{', '.join(mount_failed)} 장치는 있으나 마운트 실패했습니다(seed ISO 손상 또는 미준비). "
+        if not missing:
+            missing = ["seed ISO 마운트"]
     raise BpError(
         EXIT_NO_INPUT,
         "입력이 없습니다: " + ", ".join(missing) + ".",
-        "seed ISO를 VM에 연결했는지(볼륨 레이블 cidata 또는 BPSEED), 또는 OVF 속성이 입력되었는지 확인한 뒤 "
+        mount_note
+        + "seed ISO를 VM에 연결했는지(볼륨 레이블 cidata 또는 BPSEED), 또는 OVF 속성이 입력되었는지 확인한 뒤 "
         "'bp-firstboot'를 다시 실행하세요.",
         step="F00",
     )

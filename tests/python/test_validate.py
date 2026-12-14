@@ -165,3 +165,12 @@ def test_v25_hostname_mismatch_and_v04_node_network() -> None:
 def test_v21_accepts_release_suffix() -> None:
     answer: Any = load_example("single")
     assert v.validate_answer(answer, None, CATALOG, installed_bp_version="5.x.y") == []
+
+
+@pytest.mark.parametrize("name", ["Lab", "lab_1", "-lab", "lab-", "a" * 64, "lab.example"])
+def test_v01_site_name_must_be_lowercase_rfc1123_label(name: str) -> None:
+    answer = load_example("single")
+    assert not [f for f in v.validate_answer(answer, None, CATALOG) if f.path == "site.name"]
+    answer["site"]["name"] = name
+    got = [f for f in v.validate_answer(answer, None, CATALOG) if f.path == "site.name"]
+    assert [(f.rule_id, f.level) for f in got] == [("V-01", "ERROR")]

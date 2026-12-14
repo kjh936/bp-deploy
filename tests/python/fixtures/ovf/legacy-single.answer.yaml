@@ -1,6 +1,6 @@
 schema_version: 1
 site:
-  name: cc-dev.example.com
+  name: cc-dev
   mode: single
   bp_version: 5.x.y
   timezone: UTC

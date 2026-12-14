@@ -212,6 +212,7 @@ def prepare_main(argv: list[str] | None = None, *, runner: Any = None, sleep: An
         if collected.passphrase:
             # a missing confirmation is never replaced by the passphrase: V-24 ERROR on every path
             findings += validate_passphrase(collected.passphrase, collected.passphrase_confirm)
+        findings += [Finding(r, lvl, path, msg, hint) for lvl, r, path, msg, hint in collected.input_findings]
         if collected.wizard:
             findings += validate_node_identity(collected.ovf_node, answer)
         else:

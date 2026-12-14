@@ -83,6 +83,8 @@ class OvfResult:
     passphrase: str | None = field(default=None, repr=False)
     passphrase_confirm: str | None = field(default=None, repr=False)
     props: dict = field(default_factory=dict, repr=False)  # raw properties (may contain the passphrase)
+    # (level, rule_id, path, message, hint) findings raised while converting; the CLI turns them into Findings
+    findings: list = field(default_factory=list)
 
 
 def parse_ovf_env(xml_text: str) -> dict[str, str]:
@@ -170,6 +172,39 @@ def _components_for_slot(slot: dict, catalog: Catalog) -> Any:
     return names
 
 
+def ambiguous_option_findings(props: dict, catalog: Catalog) -> list[tuple[str, str, str, str, str]]:
+    """V-01 family findings when more than one `bp.option.*` marker is "1" (vCenter ignored ovf:configuration, OI-33).
+
+    WARN for a topology that can still be inferred from the slot keys; ERROR when the topology has no slot keys
+    (single), because aio and aio-full cannot be told apart.
+    """
+    found = sorted(k for k, v in props.items() if _OPTION_KEY.match(k) and v.strip() == "1")
+    if len(found) < 2:
+        return []
+    names = ", ".join(found)
+    slot_names = {m.group(1) for k in props if (m := _SLOT_KEY.match(k))}
+    hint = "vCenter가 배포 옵션 선택을 무시했습니다. bp.option.* 속성 중 하나만 1로 두고 나머지는 0으로 지우세요."
+    if not slot_names:
+        return [
+            (
+                "ERROR",
+                "V-01",
+                "bp.option",
+                f"배포 옵션 표식이 둘 이상 1입니다({names}). aio와 aio-full을 구분할 수 없습니다.",
+                hint,
+            )
+        ]
+    return [
+        (
+            "WARN",
+            "V-01",
+            "bp.option",
+            f"배포 옵션 표식이 둘 이상 1입니다({names}). 슬롯 키 조합으로 토폴로지를 추정했습니다.",
+            hint,
+        )
+    ]
+
+
 def selected_option(props: dict, catalog: Catalog) -> tuple[str, str] | None:
     """(topology, slot) when exactly one `bp.option.<topology>.<slot>` property is "1"; else None (D-31)."""
     found = [m.groups() for k, v in props.items() if (m := _OPTION_KEY.match(k)) and v.strip() == "1"]
@@ -225,7 +260,7 @@ def _synthesize_answer(props: dict, catalog: Catalog) -> tuple[dict, str, str | 
     gateway = props["bp.gateway"]
     public_hostname = props["bp.public_hostname"]
     site: dict[str, Any] = {
-        "name": props.get("bp.site_name") or public_hostname.lower(),
+        "name": props.get("bp.site_name") or public_hostname.split(".")[0].lower(),
         "mode": topo["mode"],
         "bp_version": props["bp.bp_version"],
         "timezone": props.get("bp.timezone") or "UTC",
@@ -329,6 +364,7 @@ def convert_properties(props: dict[str, str], catalog: Catalog | None = None) ->
         result.answer = _decode_answer(props["bp.answer_b64"])
     elif props.get("bp.hostname"):
         result.answer, result.topology, result.slot = _synthesize_answer(props, cat)
+        result.findings = ambiguous_option_findings(props, cat)
         result.wizard = True
     return result
 

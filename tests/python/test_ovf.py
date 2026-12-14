@@ -145,7 +145,7 @@ def test_options_from_wizard_category_5() -> None:
 def test_site_name_from_property_or_public_hostname() -> None:
     assert ovf.convert_ovf_env(_xml("ha6-lab-db1"), CATALOG).answer["site"]["name"] == "acme-seoul"
     legacy = ovf.convert_ovf_env(_xml("legacy-single"), CATALOG).answer
-    assert legacy["site"]["name"] == "cc-dev.example.com"  # public_hostname lowercased
+    assert legacy["site"]["name"] == "cc-dev"  # first label of public_hostname
 
 
 def test_option_property_decides_topology_and_slot() -> None:
@@ -154,12 +154,21 @@ def test_option_property_decides_topology_and_slot() -> None:
     # two markers: ambiguous, fall back to the slot key set
     props["bp.option.ha6-lab.app1"] = "1"
     assert ovf.selected_option(props, CATALOG) is None
-    assert ovf.convert_properties(props, CATALOG).topology == "ha6-lab"
+    result = ovf.convert_properties(props, CATALOG)
+    assert result.topology == "ha6-lab"
+    assert [f[0] for f in result.findings] == ["WARN"]
+    assert "bp.option.ha6-lab.app1" in result.findings[0][3] and "bp.option.ha6-lab.db1" in result.findings[0][3]
     # a marker with value 0 is ignored; bp.topology / bp.slot are no longer read
     single = ovf.parse_ovf_env(_xml("legacy-single"))
     single.update({"bp.option.single.aio-full": "0", "bp.slot": "aio-full", "bp.topology": "ha6-lab"})
     result = ovf.convert_properties(single, CATALOG)
     assert (result.topology, result.slot) == ("single", "aio")
+    single["bp.option.single.aio-full"] = "1"
+    single["bp.option.single.aio"] = "1"
+    amb = ovf.convert_properties(single, CATALOG)
+    assert [f[0] for f in amb.findings] == ["ERROR"]
+    single["bp.option.single.aio-full"] = "0"
+    single["bp.option.single.aio"] = "0"
     single["bp.option.single.nope"] = "1"
     with pytest.raises(BpError) as bad:
         ovf.convert_properties(single, CATALOG)
