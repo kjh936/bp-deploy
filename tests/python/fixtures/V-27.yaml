@@ -3,9 +3,20 @@ level: ERROR
 call: add_node
 base: ha6-lab
 pass:
+  # a new host: not in the current answer, everything else equal
+  - args: {targets: [bp-rtp2], current_remove: [bp-rtp2], controller: bp-db1}
+  # retry of an unfinished add-node: the target is already stored but listed as pending
+  - args: {targets: [bp-rtp2], current_remove: [], pending: [bp-rtp2], controller: bp-db1}
   - args: {targets: [bp-rtp1]}
   - args: {targets: [bp-rtp1, bp-rtp2]}
 fail:
   - args: {targets: [bp-db2]}     # config-db slave, mongo, redis replica
   - args: {targets: [bp-app1]}    # config-server, mongo arbiter, sentinel
   - args: {targets: [bp-rtp1, bp-db1]}
+  # role allow-list (D-75): web / vrrp / users-auth are not addable even without a paired role
+  - args: {targets: [bp-rtp1]}
+    patch: {cluster.web: [bp-app1, bp-app2, bp-rtp1]}
+  # the target must be a new host (already in the current answer.yaml)
+  - args: {targets: [bp-rtp2], current_remove: [], controller: bp-db1}
+  # nothing else may change besides the new hosts[] entry
+  - args: {targets: [bp-rtp2], current_remove: [bp-rtp2], current_patch: {site.name: other-site}, controller: bp-db1}

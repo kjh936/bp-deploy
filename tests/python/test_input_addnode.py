@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import stat
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -313,3 +314,74 @@ def test_bp_deploy_other_commands(capsys: pytest.CaptureFixture) -> None:
         cli.deploy_main(["bogus"])
     assert exc.value.code == 3
     capsys.readouterr()
+
+
+# ---------------------------------------------------------------- QA round 1: diff, new target, --check
+
+
+def test_target_already_in_current_answer_is_rejected(ctl: dict[str, Path], capsys: pytest.CaptureFixture) -> None:
+    # bp-rtp2 is in the controller's answer.yaml already: not a new host
+    rc = cli.cluster_join_main(
+        ["--add-node", "bp-rtp2", "--answer", str(ctl["answer"]), "--image-release", str(ctl["image"])]
+    )
+    assert rc == 2 and "V-27" in capsys.readouterr().err
+    assert not ctl["out"].exists()
+
+
+def test_other_changes_in_answer_are_rejected_before_refresh(
+    ctl: dict[str, Path], capsys: pytest.CaptureFixture
+) -> None:
+    changed = new_answer()
+    changed["site"]["name"] = "other-site"
+    ctl["answer"].write_text(yaml.safe_dump(changed))
+    inv_before = (ctl["etc"] / "inventory.yml").read_text()
+    answer_before = (ctl["etc"] / "answer.yaml").read_text()
+    assert run_add(ctl) == 2
+    assert "V-27" in capsys.readouterr().err
+    assert (ctl["etc"] / "inventory.yml").read_text() == inv_before
+    assert (ctl["etc"] / "answer.yaml").read_text() == answer_before and not ctl["out"].exists()
+
+
+def test_web_role_target_is_rejected(ctl: dict[str, Path], capsys: pytest.CaptureFixture) -> None:
+    changed = new_answer()
+    changed["cluster"]["web"] = [*changed["cluster"]["web"], "bp-rtp3"]
+    ctl["answer"].write_text(yaml.safe_dump(changed))
+    assert run_add(ctl) == 2
+    assert "V-27" in capsys.readouterr().err
+
+
+def test_retry_after_failed_playbook_is_allowed(ctl: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FAKE_RC", "2")
+    assert run_add(ctl) != 0
+    assert (ctl["etc"] / "add-node-pending.json").is_file()
+    monkeypatch.setenv("FAKE_RC", "0")
+    time.sleep(0.2)  # report.json of the failed run must not look fresh
+    assert run_add(ctl) == 0  # same command again: answer.yaml now has the target, the marker allows the retry
+    assert not (ctl["etc"] / "add-node-pending.json").exists()
+    assert run_add(ctl) == 2  # finished: the target is now an existing host
+
+
+def test_check_mode_uses_a_temp_inventory_and_keeps_controller_files(ctl: dict[str, Path]) -> None:
+    inv_before = (ctl["etc"] / "inventory.yml").read_text()
+    answer_before = (ctl["etc"] / "answer.yaml").read_text()
+    assert run_add(ctl, "--check") == 0
+    argv = json.loads(ctl["out"].read_text())["argv"]
+    inv_path = Path(argv[argv.index("-i") + 1])
+    assert inv_path != ctl["etc"] / "inventory.yml" and "bp-add-node-check-" in str(inv_path)
+    assert "--check" in argv
+    assert (ctl["etc"] / "inventory.yml").read_text() == inv_before
+    assert (ctl["etc"] / "answer.yaml").read_text() == answer_before
+    assert not (ctl["etc"] / "add-node-pending.json").exists()
+    assert not inv_path.parent.exists()  # temp dir removed afterwards
+
+
+def test_v2_target_must_belong_to_controllers_cluster() -> None:
+    current = load_example("2clusters")
+    answer = yaml.safe_load(yaml.safe_dump(current))
+    for cl, name, ip in (("c2", "c2-rtp9", "10.0.7.99"), ("c1", "c1-rtp9", "10.0.6.99")):
+        host = {"name": name, "ip": ip, "prefix": 24, "gateway": "10.0.6.1", "roles": ["rtp"]}
+        next(c for c in answer["clusters"] if c["name"] == cl)["hosts"].append(host)
+    other = v.validate_add_node(answer, ["c2-rtp9", "c1-rtp9"], CATALOG, current=current, controller="c1-db1")
+    msgs = [f.message for f in other if f.rule_id == "V-27"]
+    assert any("c2-rtp9" in m and "클러스터" in m for m in msgs)
+    assert not any("c1-rtp9" in m for m in msgs)

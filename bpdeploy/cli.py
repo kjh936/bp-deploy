@@ -16,10 +16,13 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import dataclasses
 import json
 import os
 import re
+import shutil
 import sys
+import tempfile
 import time
 import traceback
 from pathlib import Path
@@ -598,6 +601,7 @@ def _add_node_main(args: argparse.Namespace, force: list[str]) -> int:
         return EXIT_NO_INPUT
     try:
         answer = load_answer(args.answer or (paths.etc / "answer.yaml"))
+        current = load_answer(paths.etc / "answer.yaml")
         placement = load_answer(args.placement) if args.placement else None
     except BpError as exc:
         sys.stderr.write(exc.format() + "\n")
@@ -625,10 +629,18 @@ def _add_node_main(args: argparse.Namespace, force: list[str]) -> int:
             + "\n"
         )
         return EXIT_LOCKED
+    tmp_dir: Path | None = None
     try:
         cat = load_catalog()
         findings = addnode_mod.check_add_node(
-            paths, targets, answer, image_release_file=args.image_release, placement=placement, catalog=cat
+            paths,
+            targets,
+            answer,
+            current=current,
+            controller=node_name,
+            image_release_file=args.image_release,
+            placement=placement,
+            catalog=cat,
         )
         for line in format_findings(findings):
             sys.stderr.write(line + "\n")
@@ -656,18 +668,25 @@ def _add_node_main(args: argparse.Namespace, force: list[str]) -> int:
                     node_name=node_name,
                 )
             return EXIT_VALIDATION
-        if not args.check:
-            addnode_mod.refresh_inventory(paths, answer, node_name, cat)
+        extra: dict = {"bp_add_nodes": targets}
+        cmd_paths = paths
+        if args.check:
+            # --check: the regenerated inventory goes to a temp dir, the controller's files stay as they are
+            tmp_dir = Path(tempfile.mkdtemp(prefix="bp-add-node-check-"))
+            addnode_mod.refresh_inventory(paths, answer, node_name, cat, dest=tmp_dir)
+            cmd_paths = dataclasses.replace(paths, etc=tmp_dir)
+            secrets = paths.etc / "ansible-secrets.yml"
+            if secrets.is_file():
+                extra["bp_join_secrets_file"] = str(secrets)
+        else:
+            addnode_mod.refresh_inventory(paths, answer, node_name, cat, targets=targets)
         cmd = runner_mod.playbook_command(
-            paths,
-            "add-node.yml",
-            force=force,
-            check=args.check,
-            debug=args.debug,
-            extra_vars={"bp_add_nodes": targets},
+            cmd_paths, "add-node.yml", force=force, check=args.check, debug=args.debug, extra_vars=extra
         )
         env = runner_mod.playbook_env(paths, "add-node", started=started_iso, check=args.check)
         rc = runner_mod.run_playbook(cmd, env, paths.ansible_dir)
+        if rc == 0 and not args.check:
+            addnode_mod.clear_pending(paths)
         return _finish(
             paths,
             "add-node",
@@ -683,6 +702,8 @@ def _add_node_main(args: argparse.Namespace, force: list[str]) -> int:
     except Exception as exc:  # noqa: BLE001 - entry point maps everything to exit code 4
         return _unexpected("bp-cluster-join", exc)
     finally:
+        if tmp_dir is not None:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
         lock.release()
 
 

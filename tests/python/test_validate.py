@@ -56,7 +56,16 @@ def _run(spec: dict, case: dict) -> list[v.Finding]:
             passphrase_mode=bool(case.get("passphrase_mode")),
         )
     if call == "add_node":
-        return v.validate_add_node(load_example(spec["base"]), args["targets"], CATALOG)
+        answer = apply_patch(load_example(spec["base"]), case.get("patch"))
+        extra: dict = {}
+        if "current_remove" in args or "current_patch" in args:
+            current = apply_patch(answer, args.get("current_patch"))
+            drop = set(args.get("current_remove") or [])
+            for holder in [current] + list(current.get("clusters") or []):
+                if isinstance(holder.get("hosts"), list):
+                    holder["hosts"] = [h for h in holder["hosts"] if h["name"] not in drop]
+            extra = {"current": current, "controller": args.get("controller"), "pending": args.get("pending") or ()}
+        return v.validate_add_node(answer, args["targets"], CATALOG, **extra)
     if call == "placement":
         return v.validate_placement(load_example(spec["base"]), args["placement"], CATALOG)
     if call == "release":

@@ -16,7 +16,7 @@ Public API:
 Stage 3 (design "확장"):
     validate_answer handles schema v1 and v2 (clusters[]); a v2 answer is checked cluster by cluster
     (every v1 rule on a v1-style slice, paths rewritten to clusters[i].*) plus V-28..V-30 across clusters.
-    validate_add_node(answer, targets, catalog=None) -> list[Finding]     V-27 (and V-05 for unknown targets)
+    validate_add_node(answer, targets, catalog=None, *, current, controller, pending) -> list[Finding]   V-27
     validate_placement(answer, placement, catalog=None) -> list[Finding]  V-31 (placement = {host: physical host})
     V-32 lives in bpdeploy/release.py (needs cluster-release.json).
 
@@ -26,9 +26,11 @@ Findings never contain secret values: only key names.
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import ipaddress
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -984,15 +986,50 @@ def _v29_v30(ctx: _Ctx, slices: list[tuple[int, dict, dict]]) -> None:
                 )
 
 
-def validate_add_node(answer: Any, targets: list[str], catalog: Catalog | None = None) -> list[Finding]:
-    """V-27 (ERROR): an --add-node target holds a paired role (config-db, reporting-db, mongo, redis,
-    sentinel, config-server). Only N+1 roles (rtp, web, screen, ...) can be added while running.
+def _strip_hosts(answer: dict, names: set[str]) -> dict:
+    """Deep copy of an answer without the hosts[] entries called `names` (schema v1 and v2)."""
+    out = copy.deepcopy(answer)
+    holders = [out] + [c for c in (out.get("clusters") or []) if isinstance(c, dict)]
+    for holder in holders:
+        hosts = holder.get("hosts")
+        if isinstance(hosts, list):
+            holder["hosts"] = [h for h in hosts if not (isinstance(h, dict) and h.get("name") in names)]
+    return out
+
+
+def _host_names(answer: dict) -> set[str]:
+    holders = [answer] + [c for c in (answer.get("clusters") or []) if isinstance(c, dict)]
+    return {
+        h["name"]
+        for holder in holders
+        for h in (holder.get("hosts") if isinstance(holder.get("hosts"), list) else [])
+        if isinstance(h, dict) and isinstance(h.get("name"), str)
+    }
+
+
+def validate_add_node(
+    answer: Any,
+    targets: list[str],
+    catalog: Catalog | None = None,
+    *,
+    current: Any = None,
+    controller: str | None = None,
+    pending: Sequence[str] = (),
+) -> list[Finding]:
+    """V-27 (ERROR) for --add-node (design 증설, D-72, D-75).
+
+    * a target may only hold `base` plus the catalog host_assignable_roles (rtp, screen, elastic, ...);
+      paired roles, web, vrrp and users-auth cannot be added while running.
+    * with `current` (the controller's /etc/bp-deploy/answer.yaml): the target must be a NEW host (not in
+      current, unless `pending` lists it: a retry of an unfinished add-node), in the controller's cluster
+      (schema v2), and (answer minus targets) must equal (current minus targets): nothing else may change.
     Unknown target names are reported as V-05.
     """
     cat = catalog if catalog is not None else load_catalog()
     ctx = _Ctx()
     if not isinstance(answer, dict):
         return ctx.findings
+    allowed = {"base", *cat.host_assignable_roles}
     for name in targets:
         cluster = find_node_cluster(answer, name)
         if cluster is None:
@@ -1005,15 +1042,43 @@ def validate_add_node(answer: Any, targets: list[str], catalog: Catalog | None =
             )
             continue
         model = build_model(answer, cat, cluster)
-        paired = [r for r in compute_node_roles(model, cat)[name].roles if cat.role_is_paired(r)]
-        if paired:
+        blocked = [r for r in compute_node_roles(model, cat)[name].roles if r not in allowed]
+        if blocked:
             ctx.error(
                 "V-27",
                 f"hosts.{name}",
-                "증설 대상 {}에 짝이 있는 역할({})이 있습니다.".format(name, ", ".join(paired)),
-                "DB, Mongo, Redis, Sentinel, Config Server는 운영 중 증설할 수 없습니다. "
-                "RTP처럼 짝이 없는 서버만 --add-node로 추가하세요.",
+                "증설 대상 {}에 증설할 수 없는 역할({})이 있습니다.".format(name, ", ".join(blocked)),
+                "DB, Mongo, Redis, Sentinel, Config Server, 웹(VRRP), 인증은 운영 중 증설할 수 없습니다. "
+                "RTP처럼 짝이 없는 서버({})만 --add-node로 추가하세요.".format(", ".join(cat.host_assignable_roles)),
                 node=name,
+            )
+        if isinstance(current, dict) and controller:
+            home = find_node_cluster(current, controller)
+            if home is not None and home != cluster:
+                ctx.error(
+                    "V-27",
+                    f"hosts.{name}",
+                    f"증설 대상 {name}은(는) 클러스터 '{cluster}'에 있지만 이 컨트롤러는 클러스터 '{home}'의 것입니다.",
+                    "증설은 컨트롤러가 속한 클러스터의 컨트롤러에서만 실행하세요.",
+                    node=name,
+                )
+    if isinstance(current, dict):
+        existing = _host_names(current)
+        for name in targets:
+            if name in existing and name not in pending:
+                ctx.error(
+                    "V-27",
+                    f"hosts.{name}",
+                    f"증설 대상 {name}은(는) 이미 현재 응답 파일(answer.yaml)에 있는 서버입니다.",
+                    "증설은 새 서버만 됩니다. 기존 응답 파일에 새 호스트만 추가한 파일을 --answer로 주세요.",
+                    node=name,
+                )
+        if _strip_hosts(answer, set(targets)) != _strip_hosts(current, set(targets)):
+            ctx.error(
+                "V-27",
+                "answer",
+                "새 응답 파일이 현재 응답 파일에서 대상 호스트 추가 말고도 바뀌었습니다.",
+                "증설 중에는 새 hosts[] 항목 외의 값을 바꿀 수 없습니다. 기존 answer.yaml에 새 서버만 추가하세요.",
             )
     return ctx.findings
 

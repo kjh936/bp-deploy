@@ -10,9 +10,10 @@ then the controller's inventory.yml, group_vars and host_vars are regenerated fr
 servers are in the inventory (ansible-secrets.yml is left alone: the passphrase is not available here).
 
 Public API:
-    check_add_node(paths, targets, answer, *, image_release_file=None, placement=None, catalog=None, run=None)
-        -> list[Finding]
-    refresh_inventory(paths, answer, node_name, catalog=None) -> None
+    check_add_node(paths, targets, answer, *, current=None, controller=None, image_release_file=None,
+                   placement=None, catalog=None, run=None) -> list[Finding]
+    refresh_inventory(paths, answer, node_name, catalog=None, *, dest=None, targets=()) -> None
+    read_pending(paths) / clear_pending(paths)   targets of an add-node that started but did not finish
     read_remote_image_release(ip, key_file, user, run=None) -> dict | None
 """
 
@@ -93,6 +94,8 @@ def check_add_node(
     targets: list[str],
     answer: dict,
     *,
+    current: dict | None = None,
+    controller: str | None = None,
     image_release_file: str | None = None,
     placement: dict | None = None,
     catalog: Catalog | None = None,
@@ -101,7 +104,9 @@ def check_add_node(
     """V-01..V-30 on the answer, then V-27, V-32 and (with placement) V-31. All findings, never stops at the first."""
     cat = catalog if catalog is not None else load_catalog()
     findings = validate_answer(answer, None, cat)
-    findings += validate_add_node(answer, targets, cat)
+    findings += validate_add_node(
+        answer, targets, cat, current=current, controller=controller, pending=read_pending(paths)
+    )
     release = read_cluster_release(paths.etc / Path(CLUSTER_RELEASE_FILE).name)
     gv = _group_vars(paths)
     if image_release_file is not None:
@@ -151,8 +156,39 @@ def has_error(findings: list[Finding]) -> bool:
     return any(f.level == ERROR for f in findings)
 
 
-def refresh_inventory(paths: Paths, answer: dict, node_name: str, catalog: Catalog | None = None) -> None:
+PENDING_FILE = "add-node-pending.json"
+
+
+def read_pending(paths: Paths) -> list[str]:
+    """Targets of an add-node whose inventory was written but whose playbook did not finish (a retry is allowed)."""
+    try:
+        doc = json.loads((paths.etc / PENDING_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    names = doc.get("targets") if isinstance(doc, dict) else None
+    return [n for n in names if isinstance(n, str)] if isinstance(names, list) else []
+
+
+def clear_pending(paths: Paths) -> None:
+    try:
+        (paths.etc / PENDING_FILE).unlink()
+    except OSError:
+        pass
+
+
+def refresh_inventory(
+    paths: Paths,
+    answer: dict,
+    node_name: str,
+    catalog: Catalog | None = None,
+    *,
+    dest: Path | None = None,
+    targets: Sequence[str] = (),
+) -> None:
     """Store the updated answer file and rebuild inventory, group_vars and host_vars for the controller.
+
+    With `dest` (--check) the files go to that directory only; answer.yaml, the pending marker and everything
+    else under the controller's etc stay untouched.
 
     ansible-secrets.yml and the site fingerprint are kept as they are (the fingerprint cannot be recomputed
     without the passphrase; docs/open-items.md: adding a host changes the answer file content).
@@ -175,5 +211,9 @@ def refresh_inventory(paths: Paths, answer: dict, node_name: str, catalog: Catal
         secrets_input=secrets_input,
     )
     dump = {"sort_keys": False, "allow_unicode": True, "default_flow_style": False}
+    if dest is not None:
+        write_inventory(dest, files, None)
+        return
     atomic_write(paths.etc / "answer.yaml", yaml.safe_dump(answer, **dump), 0o600)
+    atomic_write(paths.etc / PENDING_FILE, json.dumps({"targets": list(targets)}) + "\n", 0o600)
     write_inventory(paths.etc, files, None)
