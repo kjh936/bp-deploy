@@ -9,12 +9,27 @@
 # Plays that need nodes in parallel use `hosts: all`; everything else runs once on the controller (`bp_self`) and
 # reaches the other nodes with delegate_to.
 
-- name: J00 preflight on every node
+# Several clusters (schema v2): every VM's inventory holds its own cluster only, group cluster_<name> has all its hosts.
+# `bp-cluster-join --cluster <name>` passes --limit cluster_<name>; the run must still contain this VM (bp_self),
+# because J10-J30 and J70-J90 run from the controller.
+- name: J00 preflight on every node (10 at a time, one shared 30 minute budget)
   hosts: all
   gather_facts: false
   any_errors_fatal: true
   vars_files:
     - "{{ bp_join_secrets_file | default('/etc/bp-deploy/ansible-secrets.yml') }}"
+  pre_tasks:
+    - name: Check that the selected cluster contains the controller
+      ansible.builtin.assert:
+        that: groups['bp_self'] | default([]) | intersect(ansible_play_hosts_all) | length > 0
+        quiet: true
+        fail_msg: |-
+          [E2] 무엇이: 선택한 클러스터에 이 VM(컨트롤러)이 들어 있지 않습니다.
+          왜: DB 복제와 H&C 체크리스트는 컨트롤러에서 실행하므로 다른 클러스터의 노드만으로는 진행할 수 없습니다.
+          다음 할 일: 해당 클러스터의 컨트롤러 VM에서 'bp-cluster-join --cluster <이름>'을 실행하세요.
+      run_once: true
+      when: bp_mode == 'ha'
+      tags: [J00]
   roles:
     - { role: bp_join_preflight, tags: [J00], when: bp_mode == 'ha' }
 
@@ -50,7 +65,7 @@
 - name: J50 restart BP services on RTP hosts, two at a time
   hosts: rtp:!config_servers:!web
   gather_facts: false
-  serial: 2
+  serial: "{{ bp_rtp_restart_batch | default(2) }}"
   any_errors_fatal: true
   tasks:
     - name: Restart the remaining BP services of the RTP host

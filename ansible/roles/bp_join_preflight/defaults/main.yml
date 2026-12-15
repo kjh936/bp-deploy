@@ -12,3 +12,14 @@ bp_join_preflight_chrony_delay: 10
 bp_join_preflight_max_time_offset_s: 1
 bp_join_preflight_chronyc: chronyc
 bp_join_preflight_getent: getent
+# Shared deadline (epoch seconds) for all waits of J00, set once by the playbook before the role runs. With more hosts than
+# forks, later batches of hosts start late; the deadline keeps the total wait at one budget (30 minutes) instead of one
+# budget per batch (design "cluster-join의 대규모 처리": no serial waits per host). Empty = every host gets a full budget.
+bp_join_preflight_deadline: ""
+bp_join_preflight_budget_s: "{{ (bp_join_preflight_wait_retries | int - 1) * (bp_join_preflight_wait_delay | int) }}"
+bp_join_preflight_left_s: >-
+  {{ ([(bp_join_preflight_deadline | float) - now().timestamp(), 0] | max | int)
+     if (bp_join_preflight_deadline | string | length) > 0 else bp_join_preflight_budget_s | int }}
+# Attempts of the F90 wait for this host: at least one check, at most the full count.
+bp_join_preflight_attempts: >-
+  {{ [((bp_join_preflight_left_s | int) / (bp_join_preflight_wait_delay | int)) | int + 1, bp_join_preflight_wait_retries | int] | min }}

@@ -1,6 +1,12 @@
 ---
 # J00 preflight: every node answers over SSH, first-boot (F90) is done, same BP version, same site fingerprint (V-23),
 # clock offset below 1 s, every cluster host name resolves. Any problem stops the run with exit code 6.
+- name: Set one deadline for all J00 waits of this run
+  ansible.builtin.set_fact:
+    bp_join_preflight_deadline: "{{ now().timestamp() + (bp_join_preflight_budget_s | int) }}"
+  run_once: true
+  when: bp_join_preflight_deadline | string | length == 0
+
 - name: Start the problem list of this node
   ansible.builtin.set_fact:
     bp_join_preflight_problems: []
@@ -9,7 +15,7 @@
 - name: Wait until the node answers over SSH (it may still be rebooting after first-boot)
   ansible.builtin.wait_for_connection:
     sleep: "{{ bp_join_preflight_wait_delay }}"
-    timeout: "{{ (bp_join_preflight_wait_retries | int - 1) * (bp_join_preflight_wait_delay | int) }}"
+    timeout: "{{ [[bp_join_preflight_left_s | int, bp_join_preflight_budget_s | int] | min, bp_join_preflight_wait_delay | int] | max }}"
   register: bp_join_preflight_conn
   ignore_unreachable: true
   ignore_errors: true
@@ -26,7 +32,7 @@
   until: >-
     bp_join_preflight_f90.content is defined and
     (bp_join_preflight_f90.content | b64decode | from_json).status | default('') == 'done'
-  retries: "{{ bp_join_preflight_wait_retries }}"
+  retries: "{{ bp_join_preflight_attempts }}"
   delay: "{{ bp_join_preflight_wait_delay }}"
   when: bp_join_preflight_reachable
 
