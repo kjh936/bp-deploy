@@ -116,7 +116,7 @@
 | DELETE | `/api/hypervisors/{id}` | | 204 |
 | POST | `/api/hypervisors/{id}/test` | | `{"ok", "fingerprint", "fingerprint_kind": "ssh"\|"x509", "trusted": bool, "info": {"version", "free_disk_gb", "free_memory_gb"}}` |
 | POST | `/api/hypervisors/{id}/trust` | `{"fingerprint"}` | Hypervisor. 처음 접속 때 사람이 지문을 확인한 뒤 호출 |
-| GET | `/api/hypervisors/{id}/inventory` | | `{"hosts": [...], "clusters": [...], "datastores": [{"name", "free_gb"}], "networks": [...], "pools": [...]}` (KVM은 pools·networks, VMware는 datacenter·cluster·host·datastore·portgroup) |
+| GET | `/api/hypervisors/{id}/inventory` | | `{"hosts": [...], "clusters": [...], "datastores": [{"name", "free_gb"}], "networks": [...], "pools": [...]}` (KVM은 pools·networks, VMware는 `datacenters`, `pools` 키도 있음) |
 
 `trusted`가 false인 하이퍼바이저로는 업로드·배포를 하지 않습니다(409).
 
@@ -146,7 +146,7 @@
 | --- | --- | --- | --- |
 | PUT | `/api/project/servers` | `[Server]` | `{"project": Project, "findings": [...]}` (V-26 사양, V-31 물리 호스트 배치 경고 포함) |
 
-**Server**: `{"slot", "hostname", "ip", "hypervisor_id", "placement": {"host", "cluster", "datastore", "pool", "network"}, "vcpu", "memory_gb", "data_disk_gb", "full_copy": bool}`. 사양 기본값은 `catalog/topologies.yaml` `sizes`.
+**Server**: `{"slot", "hostname", "ip", "hypervisor_id", "placement": {"host", "cluster", "datastore", "pool", "network"}, "vcpu", "memory_gb", "data_disk_gb", "full_copy": bool, "template": str | null}`. `template`은 증설 전용으로, 따라 할 카탈로그 슬롯입니다(예 `"rtp1"`, 기본값은 슬롯 이름의 숫자를 뗀 뒤 `1`). 사양 기본값은 `catalog/topologies.yaml` `sizes`.
 
 ### 6 공통 네트워크·시간 / 7 보안 / 8 선택 기능
 
@@ -175,12 +175,16 @@
 | GET | `/api/deploy/status` | | `{"deploy_id", "cluster_join_started", "vms": [VmStatus]}` |
 | POST | `/api/deploy/vms/{slot}/retry` | | 202 Job(`vm_retry`): 실패 단계부터 이어서 하기 |
 | GET | `/api/deploy/ledger` | | `deploy-ledger.json` 내용 (`state.md` 6절) |
-| POST | `/api/deploy/cleanup/preview` | `{"mode": "recreate_vm"\|"all", "slot": str \| null}` | `{"confirm_id", "resources": [ledger 항목]}`. 지울 목록 |
+| POST | `/api/deploy/cleanup/preview` | `{"mode": "recreate_vm"\|"all"\|"seed_iso", "slot": str \| null}` | `{"confirm_id", "resources": [ledger 항목]}`. 지울 목록 |
 | POST | `/api/deploy/cleanup` | `{"confirm_id"}` | 202 Job(`cleanup`). preview로 받은 목록만 지움. `cluster_join_started`면 `mode: all`은 409 |
 
 **VmStatus**: `{"slot", "hostname", "stage": "pending"\|"disk"\|"power_on"\|"firstboot"\|"done"\|"failed", "firstboot": bp-status --json 출력 | null, "error": {...} | null}`. 단계 상태는 `state.md` 3절 `bp-status --json`을 SSH로 읽어 채웁니다. first-boot 전에는 하이퍼바이저 정보(KVM `virsh domifaddr`, VMware Tools 상태)로 `stage`만 채웁니다.
 
 "이어서 하기"(기본)는 `retry`, "실패한 VM만 다시 만들기"는 `cleanup` `mode: recreate_vm` 후 `deploy`, "이번 배포 전체 정리"는 `mode: all`입니다. 모든 삭제는 preview → 사람 확인 → cleanup 순서를 거칩니다.
+
+- `seed_iso`: cluster-join이 시작된 뒤에만 허용(아니면 409 `join_not_done`). ledger의 seed_iso만 목록에 나오고, 확인 후 VM의 CD-ROM에서 분리하고 파일을 지웁니다(VM은 그대로). confirm_id는 한 번만 쓸 수 있고, preview 없이 `POST /api/deploy/cleanup`을 부르면 409 `confirm_required`입니다. 이름이 같아도 ledger에 없는 VM은 지우지 않습니다.
+- `POST /api/deploy/vms/{slot}/retry`: 시작 못 한 VM이면 생성부터, first-boot가 실패했으면 실패 단계부터 F90까지 `bp-firstboot --rerun`(`--force` 없음). 만들다 만 자원이 남아 있으면 409 `partial_resources`, 다시 할 실패가 없으면 409 `nothing_to_retry`, cluster-join 시작 뒤에는 409.
+- `POST /api/deploy`는 ledger에 일부 슬롯만 자원이 남아 있으면(다시 만들기 뒤) 자원이 없는 슬롯만 만듭니다. KVM과 VMware를 한 배포에 섞으면 422 `mixed_hypervisors`.
 
 ### 11 클러스터 구성 / 12 H&C 등록
 
@@ -195,23 +199,25 @@
 
 | 메서드 | 경로 | 요청 | 응답 |
 | --- | --- | --- | --- |
-| POST | `/api/add-node/check` | `{"image_id", "servers": [Server]}` | 검증 결과(V-27, V-31, V-32 포함). 컨트롤러의 `cluster-release.json`을 읽어 비교 |
-| POST | `/api/add-node` | `{"image_id", "servers": [Server]}` | 202 Job(`add_node`). ERROR가 있으면 422 |
+| POST | `/api/add-node/check` | `{"image_id": str \| null, "image_path": str \| null, "servers": [Server]}` | 검증 결과(V-27, V-31, V-32 포함) + `release`(컨트롤러 `cluster-release.json` 또는 null), `image`(`{bp_version, os_release, build, image_name}`), `servers`(template·사양을 채운 목록), `can_add`. `image_path`가 있으면 그 파일, 없으면 `image_id`(프로젝트의 현재 이미지) |
+| POST | `/api/add-node` | check와 같음 | 202 Job(`add_node`). ERROR가 있으면 422 |
+
+작업 순서: 새 VM 생성 → first-boot 대기 → 컨트롤러에 `/etc/bp-deploy/answer.add-node.yaml`, `placement.add-node.yaml` 업로드 → `bp-cluster-join --add-node <이름>... --answer ... --placement ...`.
 
 ## 5. 이미지 제작 메뉴 (`manager/imagebuild.py`, 화면 `manager/web/imagebuild/`)
 
 | 순서 | 메서드 | 경로 | 요청 | 응답 |
 | --- | --- | --- | --- | --- |
-| 1 | POST | `/api/imagebuild/server/check` | `{"hypervisor_id"}` | `{"checks": [{"name": "kvm"\|"virt-install"\|"virt-sysprep"\|"qemu-img"\|"xorriso"\|"disk_free"\|"repo", "ok", "detail"}]}` |
-| 2 | POST | `/api/imagebuild/materials` | multipart 또는 `{"paths": [..]}` | 202 Job(`imagebuild_upload`). SHA-256 확인, 이미 있으면 건너뜀 |
-| 3 | PUT | `/api/imagebuild/config` | `{"bp_version", "packages": {"elasticsearch", "influxdb", "ffmpeg", "monit"}, "repo_mode": "online"\|"offline", "build": "b03"}` | `{"build_yaml": str}` (빌드 서버에 올릴 `build.yaml` 미리보기) |
-| 4 | POST | `/api/imagebuild/check` | | `bp-image-build --check build.yaml` 결과(`exit-codes.md` 5절 형식) |
-| 5 | POST | `/api/imagebuild/start` | `{"resume": bool}` | 202 Job(`imagebuild_run`). 빌드 서버에서 `systemd-run`으로 실행, exe를 꺼도 계속 |
-| 5 | GET | `/api/imagebuild/status` | | `{"job_id", "steps": {"B10": "done", ...}, "current_step"}` |
+| 1 | POST | `/api/imagebuild/server/check` | `{"hypervisor_id"}` | `{"checks": [{"name": "kvm"\|"virt-install"\|"virt-sysprep"\|"qemu-img"\|"xorriso"\|"disk_free"\|"repo"\|"packer"\|"tools", "ok", "detail"}]}` |
+| 2 | POST | `/api/imagebuild/materials` | `{"paths": [..]}` 또는 `{"files": [{"role": "iso\|core\|web\|users_auth\|list_api\|elasticsearch\|influxdb\|ffmpeg\|monit", "path"}]}` (PC 경로) | 202 Job(`imagebuild_upload`). SHA-256 확인, 이미 있으면 건너뜀 |
+| 3 | PUT | `/api/imagebuild/config` | `{"bp_version", "packages": {"elasticsearch", "influxdb", "ffmpeg", "monit"}, "repo_mode": "online"\|"offline", "build": "b03", "os_release": str (선택)}`. `bp_version`을 비우면 core RPM 이름에서 읽음 | `{"build_yaml": str}` (빌드 서버에 올릴 `build.yaml` 미리보기) |
+| 4 | POST | `/api/imagebuild/check` | | `{"ok", ...}` + `bp-image-build --check --json` 결과(`exit-codes.md` 5절 형식) |
+| 5 | POST | `/api/imagebuild/start` | `{"resume": bool}` | 202 Job(`imagebuild_run`). 빌드 서버에서 `systemd-run`으로 실행, exe를 꺼도 계속. 이미 빌드 중이면 `resume: true`는 감시에 다시 붙고 `false`는 409 `build_running` |
+| 5 | GET | `/api/imagebuild/status` | | `{"job_id", "steps": {"B10": "pending\|running\|done\|failed", ...}, "current_step", "state": "not_started\|running\|done\|failed\|interrupted", "exit_code", "log_tail": [..]}` |
 | 6 | POST | `/api/imagebuild/release-check` | | `{"checks": [{"name": "T-13"\|"services"\|"checksum", "ok", "detail"}]}` |
 | 7 | GET | `/api/imagebuild/outputs` | | `[{"name", "format", "sha256", "size_bytes"}]` |
 | 7 | POST | `/api/imagebuild/outputs/{name}/download` | `{"folder"}` | 202 Job(`image_upload` 반대 방향) |
-| 7 | POST | `/api/imagebuild/outputs/{name}/register` | | Image (이미지 보관소에 등록) |
+| 7 | POST | `/api/imagebuild/outputs/{name}/register` | | Image (이미지 보관소에 등록, 프로젝트의 현재 이미지로 설정). 먼저 내려받지 않았으면 409 `not_downloaded` |
 
 ## 6. 로그
 

@@ -143,7 +143,7 @@
 }
 ```
 
-- `recorded_by`: `cluster-join` (J90) \| `record-release` (업그레이드 후 수동 갱신).
+- `recorded_by`: `cluster-join` (J90) \| `record-release` (업그레이드 후 수동 갱신, `bp-deploy record-release`). 두 경로 모두 같은 파일을 쓰고 `history`에 이어 붙입니다. 버전과 이미지 이름이 같으면 `record-release`는 아무것도 바꾸지 않습니다.
 - V-32: 증설 이미지의 `bp_version`이 다르면 ERROR, `image_build`만 다르면 WARN.
 
 ## 5. `/etc/bp-image-release`

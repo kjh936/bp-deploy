@@ -53,6 +53,7 @@
 
 - `single` 모드: 호스트 1대가 위 그룹 중 `bp_self`, `config_db_master`, `mongo_members`, `redis_master`, `sentinels`, `config_servers`, `users_auth`, `web`, `cluster_default`에 들어갑니다. `*_slave`, `mongo_arbiter`, `redis_replica`는 비어 있습니다. 설계서 "개발기 1대 올인원"(모든 인프라 역할 + all)에 따라 `rtp`, `screen`에도 항상 들어갑니다. `elastic`만 응답 파일 `hosts[].roles`(aio-full)를 따릅니다(D-32).
 - Ansible 그룹은 순서를 보장하지 않으므로, 순서가 의미 있는 목록(`config_servers`, `mongo_members`, `web`)은 role에서 그룹 대신 아래 `group_vars`의 목록 변수를 씁니다.
+- **schema v2 (`clusters[]`)**: VM 한 대의 inventory, `group_vars`, `host_vars`, `ansible-secrets.yml`은 **자기 클러스터만** 담습니다. 그룹 `cluster_<name>`은 하나뿐이고, `group_vars/all.yml`의 `bp_schema_version`은 2입니다. 비밀값은 클러스터마다 다릅니다(HKDF info `bp-deploy/v2/<cluster>/<item>`). `cluster_cidr`, `public_hostname`, `vip`는 클러스터 값이 없으면 `site` 값을 씁니다(D-55).
 - **설계서와 다른 점**: 설계서 firstboot.yml 골격은 `hosts: localhost`입니다. inventory의 `host_vars`와 그룹 멤버십을 그대로 쓰기 위해 `hosts: bp_self`, `connection: local`로 바꿉니다(`docs/decisions.md` D-03).
 
 ## 3. `group_vars/all.yml`
@@ -170,6 +171,12 @@ bp_secrets:
 - 비밀 파일 경로(암호문구 없음)에서 `users_auth.enc_key`가 비어 있으면 무작위로 만들지 않고 V-17 ERROR로 멈춥니다.
 - 모든 비밀값에 따옴표, 역슬래시, 공백, `#`이 없어야 합니다(V-18). PEM, `keyfile_b64` 같은 여러 줄·인코딩 값은 V-18 대상에서 뺍니다.
 - 비밀값을 읽는 task는 모두 `no_log: true`입니다. MySQL·Mongo는 모듈의 `login_password`로 넘기고 명령줄에 넣지 않습니다.
+
+## 5-1. 실행 변수 (`-e`)
+
+| 변수 | 타입 | 쓰는 곳 |
+| --- | --- | --- |
+| `bp_add_nodes` | list[str] (호스트 이름) | `add-node.yml`. `bp-cluster-join --add-node`가 `-e '{"bp_add_nodes": [...]}'`로 넘김 (OI-45) |
 
 ## 6. 바꾸는 절차
 
