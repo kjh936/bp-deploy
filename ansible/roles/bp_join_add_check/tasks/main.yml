@@ -27,7 +27,7 @@
     bp_join_add_check_bad: >-
       {%- set bad = [] -%}
       {%- for name in bp_add_nodes -%}
-      {%- set extra = hostvars[name].bp_roles | default([]) | difference(bp_join_add_check_allowed_roles) -%}
+      {%- set extra = hostvars[name].bp_roles | default([]) | difference(bp_join_add_check_allowed_roles) | sort -%}
       {%- if extra | length > 0 -%}{%- set _ = bad.append(name ~ ' (' ~ extra | join(', ') ~ ')') -%}{%- endif -%}
       {%- endfor -%}
       {{ bad }}
