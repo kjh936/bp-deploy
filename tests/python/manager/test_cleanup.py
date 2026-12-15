@@ -182,3 +182,13 @@ def test_retry_input_errors(client, app, vms, ready):
     app.state.bp.jobs.wait(client.post("/api/cluster-join", json={}).json()["job_id"])
     assert client.post("/api/deploy/vms/db1/retry").json()["error"]["code"] == "cluster_join_started"
     assert SLOTS  # imported for ip_of
+
+
+def test_deploy_screen_asks_before_deleting():
+    from pathlib import Path
+
+    js = (Path(__file__).resolve().parents[3] / "manager" / "web" / "app.js").read_text(encoding="utf-8")
+    for needle in ("/api/deploy/cleanup/preview", "/api/deploy/cleanup\"", "삭제 확인", "/retry", "이번 배포 전체 정리"):
+        assert needle in js
+    # the delete call sits inside the confirm button handler, after the list is shown
+    assert js.index("삭제할 목록") < js.index('"/api/deploy/cleanup", { confirm_id')

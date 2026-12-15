@@ -17,16 +17,6 @@ STUBS: list[tuple[str, str, str]] = [
     ("POST", "/images/{image_id}/upload", "이미지 업로드"),
     ("GET", "/hc-checklist", "H&C 체크리스트"),
     ("GET", "/hc-checklist/file", "H&C 체크리스트 파일"),
-    ("POST", "/imagebuild/server/check", "빌드 서버 점검"),
-    ("POST", "/imagebuild/materials", "재료 업로드"),
-    ("PUT", "/imagebuild/config", "빌드 설정"),
-    ("POST", "/imagebuild/check", "빌드 점검"),
-    ("POST", "/imagebuild/start", "이미지 제작"),
-    ("GET", "/imagebuild/status", "제작 진행 상태"),
-    ("POST", "/imagebuild/release-check", "출고 검사"),
-    ("GET", "/imagebuild/outputs", "결과물 목록"),
-    ("POST", "/imagebuild/outputs/{name}/download", "결과물 내려받기"),
-    ("POST", "/imagebuild/outputs/{name}/register", "결과물 등록"),
 ]
 
 

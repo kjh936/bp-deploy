@@ -5,7 +5,8 @@ const STEPS = [
   "프로젝트", "하이퍼바이저", "이미지", "토폴로지", "서버별 설정", "공통 네트워크·시간",
   "보안", "선택 기능", "검토", "배포 진행", "클러스터 구성", "H&C 등록",
 ];
-const state = { step: 0, project: null, catalog: null, maxStep: 0, timer: null };
+const state = { step: 0, project: null, catalog: null, maxStep: 0, timer: null, tool: null };
+const tools = [];  // extra screens (이미지 제작, 증설) registered by manager/web/imagebuild and addnode
 
 // ---- token and API ----------------------------------------------------------------------
 (function initToken() {
@@ -202,6 +203,22 @@ const screens = [
       const w = r.findings.filter((f) => f.level === "WARN" && (f.id === "V-31" || f.id.startsWith("ENV")));
       if (w.length) warn.append(h("h3", {}, "배치 경고"), findingsTable(w));
     });
+    const cleanupBox = h("div");
+    // preview -> the person reads the list -> explicit [삭제] -> job. Nothing is deleted before the confirmation.
+    async function cleanupFlow(mode, slot) {
+      const r = await api("POST", "/api/deploy/cleanup/preview", { mode, slot });
+      const info = h("p"), log = h("pre", { class: "log" });
+      cleanupBox.replaceChildren(h("div", { class: "card" },
+        h("h3", {}, mode === "all" ? "삭제할 목록 (이번 배포 전체)" : `삭제할 목록 (${slot} VM)`),
+        h("table", {}, h("tr", {}, ["종류", "이름", "위치", "상태"].map((t) => h("th", {}, t))),
+          r.resources.map((x) => h("tr", {}, h("td", {}, x.kind), h("td", {}, x.name), h("td", {}, x.location), h("td", {}, x.state)))),
+        h("p", { class: "msg-error" }, "위 자원이 영구히 삭제됩니다. 목록에 없는 VM은 이름이 같아도 지우지 않습니다."),
+        h("button", { class: "primary", onclick: () => guard(async () => {
+          const j = await api("POST", "/api/deploy/cleanup", { confirm_id: r.confirm_id });
+          watch(j.job_id, info, log, () => setTimeout(render, 1500));
+        }) }, "삭제 확인"), " ",
+        h("button", { class: "secondary", onclick: () => cleanupBox.replaceChildren() }, "취소"), info, log));
+    }
     let jobId = null, offset = 0;
     async function poll() {
       const s = await api("GET", "/api/deploy/status");
@@ -225,16 +242,18 @@ const screens = [
             v.join ? ` - 클러스터 구성 ${JOIN[v.join.state] || v.join.state} ${v.join.step || ""}` : "",
             v.join && v.join.state === "failed" ? h("p", { class: "msg-error" }, `${v.join.message || "클러스터 구성 단계가 실패했습니다."} ${v.join.hint || ""}`) : "",
             h("div", { class: "bar" }, h("div", { style: `width:${pct}%` })),
-            v.error ? h("p", { class: "msg-error" }, `${v.error.step ? v.error.step + ": " : ""}${v.error.message} → ${v.error.hint}`) : "");
+            v.error ? h("p", { class: "msg-error" }, `${v.error.step ? v.error.step + ": " : ""}${v.error.message} → ${v.error.hint}`) : "",
+            v.stage === "failed" ? h("div", {},
+              h("button", { class: "primary", onclick: () => guard(async () => { const j = await api("POST", `/api/deploy/vms/${v.slot}/retry`); say("이어서 하기를 시작했습니다.", "ok"); watch(j.job_id, h("span"), cleanupBox.appendChild(h("pre", { class: "log" })), () => setTimeout(render, 1500)); }) }, "재시도(이어서 하기)"), " ",
+              h("button", { class: "secondary", onclick: () => guard(() => cleanupFlow("recreate_vm", v.slot)) }, "이 VM만 다시 만들기")) : "");
         }));
     }
     const tick = () => guard(poll);
     await poll().catch((e) => say(e.message, "error", e.hint));
     state.timer = setInterval(tick, 2000);  // plain polling every 2 s, no websocket
-    root.append(h("button", { class: "secondary", onclick: () => guard(async () => {
-      const r = await api("POST", "/api/deploy/cleanup/preview", { mode: "all" });
-      say("정리 대상 " + r.resources.length + "건: " + r.resources.map((x) => `${x.kind} ${x.name}`).join(", ") + " (삭제 기능은 다음 단계에서 제공됩니다.)", "ok");
-    }) }, "정리 대상 보기"));
+    root.append(h("h3", {}, "정리"), cleanupBox,
+      h("p", { class: "hint" }, "이어서 하기는 VM 줄의 [재시도]입니다. 아래 버튼은 이번 배포에서 만든 자원(deploy-ledger.json)만 지웁니다. 이미 있던 VM·이미지는 이름이 같아도 건드리지 않습니다. 클러스터 구성이 시작된 뒤에는 전체 정리를 할 수 없습니다."),
+      h("button", { class: "secondary", onclick: () => guard(() => cleanupFlow("all", null)) }, "이번 배포 전체 정리"));
   },
   async function clusterScreen(root) {
     const logBox = h("pre", { class: "log" }), info = h("p");
@@ -265,7 +284,7 @@ const screens = [
 
 // Follow one job every 2 s: state line and log (waiting_operator is shown as "사람의 확인 필요", not as an error).
 const JOB_STATE = { queued: "대기", running: "실행 중", succeeded: "완료", failed: "실패", waiting_operator: "사람의 확인 필요 (12단계에서 H&C 등록 후 [등록 완료])", cancelled: "취소됨" };
-function watch(jobId, info, logBox) {
+function watch(jobId, info, logBox, onEnd) {
   clearInterval(state.timer);
   let offset = 0;
   logBox.textContent = "";
@@ -277,31 +296,37 @@ function watch(jobId, info, logBox) {
       const lg = await api("GET", `/api/jobs/${jobId}/log?offset=${offset}`);
       offset = lg.offset;
       if (lg.lines.length) { logBox.textContent += lg.lines.join("\n") + "\n"; logBox.scrollTop = logBox.scrollHeight; }
-      if (lg.eof) clearInterval(state.timer);
+      if (lg.eof) { clearInterval(state.timer); if (onEnd) onEnd(job); }
     } catch (e) { say(e.message, "error", e.hint); clearInterval(state.timer); }
   };
   tick();
   state.timer = setInterval(tick, 2000);
 }
 
+// Helpers for the extra screens (loaded after this file, see index.html).
+window.BP = { api, h, say, guard, field, findingsTable, state, tools, watch, goStep: (i) => go(i) };
+
 // ---- shell ----------------------------------------------------------------------------------
 function setProject(p) { state.project = p; document.getElementById("project-name").textContent = p ? p.name : ""; }
-function go(i) { state.step = i; render(); }
+function go(i) { state.step = i; state.tool = null; render(); }
+function goTool(id) { state.tool = id; render(); }
 
 async function render() {
   clearInterval(state.timer);
   const nav = document.getElementById("steps");
-  nav.replaceChildren(...STEPS.map((t, i) => h("button", { class: i === state.step ? "current" : "", disabled: i > 0 && !state.project, onclick: () => go(i) }, `${i + 1}. ${t}`)));
+  nav.replaceChildren(...STEPS.map((t, i) => h("button", { class: !state.tool && i === state.step ? "current" : "", disabled: i > 0 && !state.project, onclick: () => go(i) }, `${i + 1}. ${t}`)),
+    h("hr"), ...tools.map((t) => h("button", { class: state.tool === t.id ? "current" : "", disabled: t.needsProject !== false && !state.project, onclick: () => goTool(t.id) }, t.title)));
   const root = document.getElementById("screen");
-  root.replaceChildren(h("h2", {}, `${state.step + 1}. ${STEPS[state.step]}`));
+  const tool = tools.find((t) => t.id === state.tool);
+  root.replaceChildren(h("h2", {}, tool ? tool.title : `${state.step + 1}. ${STEPS[state.step]}`));
   document.getElementById("message").replaceChildren();
   await guard(async () => {
     if (state.project) setProject(await api("GET", "/api/project"));
-    await screens[state.step](root);
+    await (tool ? tool.render(root) : screens[state.step](root));
   });
   document.getElementById("nav-buttons").replaceChildren(
-    h("button", { class: "secondary", disabled: state.step === 0, onclick: () => go(state.step - 1) }, "이전"),
-    h("button", { class: "primary", disabled: state.step === STEPS.length - 1 || !state.project, onclick: () => go(state.step + 1) }, "다음"));
+    h("button", { class: "secondary", disabled: !!state.tool || state.step === 0, onclick: () => go(state.step - 1) }, "이전"),
+    h("button", { class: "primary", disabled: !!state.tool || state.step === STEPS.length - 1 || !state.project, onclick: () => go(state.step + 1) }, "다음"));
 }
 
 (async function start() {

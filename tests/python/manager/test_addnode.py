@@ -174,3 +174,13 @@ def test_real_validator_accepts_the_grown_answer_file():
     answer = validation.build_answer(p)
     assert answer["hosts"][-1]["roles"] == ["rtp"] and answer["hosts"][-1]["name"] == "bp-rtp3"
     assert validation.run_validator(answer)["errors"] == 0
+
+
+def test_screen_files_use_the_contract_paths():
+    from pathlib import Path
+
+    web = Path(__file__).resolve().parents[3] / "manager" / "web"
+    js = (web / "addnode" / "addnode.js").read_text(encoding="utf-8")
+    assert "/api/add-node/check" in js and "/api/add-node\"" in js and "innerHTML" not in js
+    index = (web / "index.html").read_text(encoding="utf-8")
+    assert "imagebuild/imagebuild.js" in index and "addnode/addnode.js" in index
