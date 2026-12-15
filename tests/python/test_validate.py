@@ -1,6 +1,6 @@
 """T-01: one passing and one failing fixture per validation rule (tests/python/fixtures/<rule>.yaml).
 
-Rules V-27..V-32 belong to stage 3 (add-node, multiple clusters, physical placement, release check).
+V-27..V-32 (stage 3) use the calls add_node, placement and release besides the plain answer call.
 """
 
 from __future__ import annotations
@@ -55,6 +55,14 @@ def _run(spec: dict, case: dict) -> list[v.Finding]:
             installed_bp_version=case.get("installed_bp_version"),
             passphrase_mode=bool(case.get("passphrase_mode")),
         )
+    if call == "add_node":
+        return v.validate_add_node(load_example(spec["base"]), args["targets"], CATALOG)
+    if call == "placement":
+        return v.validate_placement(load_example(spec["base"]), args["placement"], CATALOG)
+    if call == "release":
+        from bpdeploy import release
+
+        return release.check_image_release(args.get("cluster_release"), args.get("image_release"))
     if call == "passphrase":
         return v.validate_passphrase(args["passphrase"], args["confirm"])
     if call == "fingerprints":

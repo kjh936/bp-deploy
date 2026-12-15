@@ -13,13 +13,20 @@ Public API:
     validate_fingerprints(fingerprints, answers=None) -> list[Finding]    V-23 (J00)
     check_avx(cpuinfo_text) -> list[Finding]                        ENV-AVX
 
-All rules run to the end and findings are returned together. Rules V-27..V-32 (add-node, multiple
-clusters, physical placement, release check) belong to stage 3 and are not implemented here.
+Stage 3 (design "확장"):
+    validate_answer handles schema v1 and v2 (clusters[]); a v2 answer is checked cluster by cluster
+    (every v1 rule on a v1-style slice, paths rewritten to clusters[i].*) plus V-28..V-30 across clusters.
+    validate_add_node(answer, targets, catalog=None) -> list[Finding]     V-27 (and V-05 for unknown targets)
+    validate_placement(answer, placement, catalog=None) -> list[Finding]  V-31 (placement = {host: physical host})
+    V-32 lives in bpdeploy/release.py (needs cluster-release.json).
+
+All rules run to the end and findings are returned together.
 Findings never contain secret values: only key names.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import ipaddress
 import re
 from dataclasses import dataclass
@@ -27,11 +34,18 @@ from typing import Any
 
 from .derive import empty_secrets
 from .model import (
+    CLUSTER_NAME_RE,
+    CLUSTER_SECTION_KEYS,
+    CLUSTER_SITE_KEYS,
     PRESET_PREFIX,
     SUPPORTED_SCHEMA_VERSIONS,
     Catalog,
     build_model,
+    cluster_slice,
+    cluster_slices,
     expand_components,
+    find_node_cluster,
+    is_v2,
     load_catalog,
 )
 from .roles import compute_node_roles, role_union
@@ -39,8 +53,11 @@ from .roles import compute_node_roles, role_union
 ERROR = "ERROR"
 WARN = "WARN"
 
-IMPLEMENTED_RULES = tuple(f"V-{n:02d}" for n in range(1, 27))
-SKIPPED_RULES = tuple(f"V-{n:02d}" for n in range(27, 33))  # stage 3
+IMPLEMENTED_RULES = tuple(f"V-{n:02d}" for n in range(1, 33))
+SKIPPED_RULES: tuple[str, ...] = ()
+# V-28: largest cluster verified by the guide ("솔루션 확장": RTP 6 + DB 2 + other 8 = 16 hosts)
+MAX_CLUSTER_HOSTS = 16
+MAX_CLUSTER_RTP = 6
 
 HOSTNAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 _LABEL_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
@@ -196,6 +213,9 @@ def validate_answer(
     if not _v01_version(ctx, answer):
         return ctx.findings
 
+    if is_v2(answer):
+        return _validate_v2(answer, secrets_input, cat, node_name, installed_bp_version, passphrase_mode)
+
     model = build_model(answer, cat)
     _v01_shape(ctx, answer, cat)
     _v02(ctx, answer)
@@ -206,6 +226,7 @@ def validate_answer(
     if model.mode == "ha" and isinstance(answer.get("cluster"), dict):
         _cluster_rules(ctx, answer, model, cat)
     _v22(ctx, answer, cat)
+    _v28(ctx, model, cat)
     if installed_bp_version is not None:
         _v21(ctx, answer, installed_bp_version)
     if secrets_input is not None or passphrase_mode:
@@ -223,7 +244,7 @@ def _v01_version(ctx: _Ctx, answer: dict) -> bool:
             "schema_version({})을 이 도구가 지원하지 않습니다. 지원: {}.".format(
                 shown, ", ".join(str(v) for v in SUPPORTED_SCHEMA_VERSIONS)
             ),
-            "응답 파일 첫 줄을 'schema_version: 1'로 쓰거나 도구를 새 버전으로 바꾸세요.",
+            "응답 파일 첫 줄을 'schema_version: 1' 또는 2(clusters[])로 쓰거나 도구를 새 버전으로 바꾸세요.",
         )
         return False
     return True
@@ -730,6 +751,326 @@ def _cluster_rules(ctx: _Ctx, answer: dict, model: Any, cat: Catalog) -> None:
             f"web이 {len(web)}대인데 VIP가 없습니다.",
             "site.vip를 지정하면 웹 접속이 이중화됩니다.",
         )
+
+
+# --------------------------------------------------------------------------------------
+# Stage 3: schema v2 (clusters[]), V-27..V-31
+# --------------------------------------------------------------------------------------
+
+
+def _v28(ctx: _Ctx, model: Any, cat: Catalog) -> None:
+    """V-28 (WARN): more than 16 hosts or more than 6 RTP hosts in one cluster (largest verified size)."""
+    count = len(model.hosts)
+    if count > MAX_CLUSTER_HOSTS:
+        ctx.warn(
+            "V-28",
+            "hosts",
+            f"클러스터 하나에 서버가 {count}대입니다. 가이드가 검증한 최대 규모는 {MAX_CLUSTER_HOSTS}대입니다.",
+            "클러스터를 나누세요(schema_version 2의 clusters[]). 테넌트 배치는 가이드의 export/import 절차를 따릅니다.",
+        )
+    rtp = [name for name, nr in compute_node_roles(model, cat).items() if "rtp" in nr.roles]
+    if len(rtp) > MAX_CLUSTER_RTP:
+        ctx.warn(
+            "V-28",
+            "hosts",
+            f"클러스터 하나에 RTP 서버가 {len(rtp)}대입니다. 가이드가 검증한 최대 규모는 {MAX_CLUSTER_RTP}대입니다.",
+            "RTP가 더 필요하면 클러스터를 나누는 것을 검토하세요.",
+        )
+
+
+def _map_v2_path(path: str, index: int, cluster: dict) -> str:
+    """Path of a finding on a cluster slice -> the same field in the v2 answer file."""
+    base = f"clusters[{index}]"
+    if path == "cluster" or path.startswith("cluster."):
+        return base + path[len("cluster") :]
+    if path == "hosts" or path.startswith(("hosts[", "hosts.")):
+        return base + "." + path
+    for key in CLUSTER_SITE_KEYS:
+        site_path = f"site.{key}"
+        if (path == site_path or path.startswith((site_path + ".", site_path + "["))) and cluster.get(key) is not None:
+            return base + "." + key + path[len(site_path) :]
+    return path
+
+
+def _unique(findings: list[Finding]) -> list[Finding]:
+    seen: set[tuple[str, str, str, str]] = set()
+    out: list[Finding] = []
+    for f in findings:
+        key = (f.rule_id, f.level, f.path, f.message)
+        if key not in seen:
+            seen.add(key)
+            out.append(f)
+    return out
+
+
+def _validate_v2(
+    answer: dict,
+    secrets_input: dict | None,
+    cat: Catalog,
+    node_name: str | None,
+    installed_bp_version: str | None,
+    passphrase_mode: bool,
+) -> list[Finding]:
+    ctx = _Ctx()
+    raw = answer.get("clusters")
+    if not isinstance(raw, list) or not raw:
+        ctx.error(
+            "V-01",
+            "clusters",
+            "schema_version 2에는 clusters 목록(클러스터 1개 이상)이 필요합니다.",
+            "clusters[]에 name, controller, hosts 등을 적으세요(examples/answer-2clusters.yaml 참고).",
+        )
+        return ctx.findings
+    if "cluster" in answer or "hosts" in answer:
+        what = "cluster" if "cluster" in answer else "hosts"
+        ctx.error(
+            "V-01",
+            what,
+            f"schema_version 2에서는 최상위 {what}를 쓰지 않습니다. 각 clusters[] 항목 안에 적습니다.",
+            "짝 관계와 hosts를 clusters[] 항목 안으로 옮기세요.",
+        )
+    site = answer.get("site") if isinstance(answer.get("site"), dict) else {}
+    if site.get("mode") != "ha":
+        ctx.error(
+            "V-01",
+            "site.mode",
+            "schema_version 2(clusters[])는 site.mode가 ha여야 합니다.",
+            "single은 schema_version 1을 쓰세요.",
+        )
+
+    entries: list[tuple[int, dict]] = []
+    names: dict[str, int] = {}
+    for i, c in enumerate(raw):
+        if not isinstance(c, dict):
+            ctx.error("V-01", f"clusters[{i}]", "clusters 항목이 매핑이 아닙니다.", "examples/ 의 예시와 비교하세요.")
+            continue
+        entries.append((i, c))
+        name = c.get("name")
+        if not isinstance(name, str) or not re.match(CLUSTER_NAME_RE, name) or len(name) > 63:
+            ctx.error(
+                "V-01",
+                f"clusters[{i}].name",
+                "클러스터 이름이 소문자 영숫자·하이픈(63자 이하)이 아닙니다.",
+                "예: name: c1",
+            )
+        elif name in names:
+            ctx.error(
+                "V-29",
+                f"clusters[{i}].name",
+                f"클러스터 이름 '{name}'이(가) clusters[{names[name]}]와 중복됩니다.",
+                "클러스터마다 다른 이름을 쓰세요.",
+            )
+        else:
+            names[name] = i
+        extra = [k for k in c if k not in {"name", "topology", "hosts", *CLUSTER_SECTION_KEYS, *CLUSTER_SITE_KEYS}]
+        if extra:
+            ctx.warn(
+                "V-01",
+                f"clusters[{i}]",
+                "알 수 없는 키가 있습니다(무시됨): {}".format(", ".join(str(k) for k in extra)),
+                "철자를 확인하세요.",
+            )
+
+    found: list[Finding] = list(ctx.findings)
+    slices: list[tuple[int, dict, dict]] = []
+    for i, c in entries:
+        sl = cluster_slice(answer, c)
+        slices.append((i, c, sl))
+        sub = validate_answer(
+            sl,
+            secrets_input,
+            cat,
+            installed_bp_version=installed_bp_version,
+            passphrase_mode=passphrase_mode,
+        )
+        for f in sub:
+            found.append(dataclasses.replace(f, path=_map_v2_path(f.path, i, c)))
+    if node_name is not None and not any(
+        isinstance(h, dict) and h.get("name") == node_name for _, _, sl in slices for h in sl["hosts"]
+    ):
+        v05 = _Ctx()
+        _v05(v05, {"hosts": [h for _, _, sl in slices for h in sl["hosts"]]}, node_name)
+        found += v05.findings
+    cross = _Ctx()
+    _v29_v30(cross, slices)
+    found += cross.findings
+    return _unique(found)
+
+
+def _v29_v30(ctx: _Ctx, slices: list[tuple[int, dict, dict]]) -> None:
+    """V-29: names, IPs, VIPs and virtual_router_ids shared by two clusters. V-30: one host in two clusters."""
+    owner_name: dict[str, tuple[int, str]] = {}  # host name -> (cluster index, ip)
+    owner_ip: dict[str, tuple[int, str]] = {}  # ip -> (cluster index, host name)
+    owner_vip: dict[str, int] = {}
+    owner_vrid: dict[int, int] = {}
+    for i, _c, sl in slices:
+        for j, h in enumerate(sl["hosts"]):
+            if not isinstance(h, dict):
+                continue
+            name, ip = h.get("name"), h.get("ip")
+            base = f"clusters[{i}].hosts[{j}]"
+            if isinstance(name, str) and name in owner_name and owner_name[name][0] != i:
+                other, other_ip = owner_name[name]
+                if str(ip) == other_ip:
+                    ctx.error(
+                        "V-30",
+                        base + ".name",
+                        f"호스트 {name}({ip})이(가) clusters[{other}]와 clusters[{i}] 두 클러스터에 속해 있습니다.",
+                        "서버는 클러스터 하나에만 적으세요. 클러스터마다 서버를 따로 배포합니다.",
+                    )
+                else:
+                    ctx.error(
+                        "V-29",
+                        base + ".name",
+                        f"호스트명 {name}이(가) clusters[{other}]에도 있습니다(IP가 다름).",
+                        "클러스터 사이에도 호스트명은 겹치면 안 됩니다. 클러스터 이름을 붙이세요(예: c2-db1).",
+                    )
+            elif isinstance(name, str):
+                owner_name.setdefault(name, (i, str(ip)))
+            if isinstance(ip, str) and ip in owner_ip and owner_ip[ip][0] != i:
+                other, other_name = owner_ip[ip]
+                if other_name != name:  # same name and IP is already V-30
+                    ctx.error(
+                        "V-29",
+                        base + ".ip",
+                        f"IP {ip}이(가) clusters[{other}]의 {other_name}과(와) 중복됩니다.",
+                        "클러스터마다 서로 다른 IP를 쓰세요.",
+                    )
+            elif isinstance(ip, str):
+                owner_ip.setdefault(ip, (i, str(name)))
+        vip = sl["site"].get("vip")
+        if isinstance(vip, dict):
+            addr, vrid = vip.get("address"), vip.get("virtual_router_id")
+            if isinstance(addr, str) and addr in owner_vip and owner_vip[addr] != i:
+                ctx.error(
+                    "V-29",
+                    f"clusters[{i}].vip.address",
+                    f"VIP {addr}이(가) clusters[{owner_vip[addr]}]와 같습니다.",
+                    "클러스터마다 다른 VIP를 쓰세요.",
+                )
+            elif isinstance(addr, str):
+                owner_vip.setdefault(addr, i)
+            if _is_int(vrid) and vrid in owner_vrid and owner_vrid[vrid] != i:
+                ctx.error(
+                    "V-29",
+                    f"clusters[{i}].vip.virtual_router_id",
+                    f"virtual_router_id {vrid}이(가) clusters[{owner_vrid[vrid]}]와 같습니다.",
+                    "같은 네트워크의 VRRP 그룹과 충돌합니다. 클러스터마다 다른 값(1~255)을 쓰세요.",
+                )
+            elif _is_int(vrid):
+                owner_vrid.setdefault(vrid, i)
+    # a VIP equal to another cluster's host address
+    for i, _c, sl in slices:
+        vip = sl["site"].get("vip")
+        addr = vip.get("address") if isinstance(vip, dict) else None
+        if isinstance(addr, str) and addr in owner_ip and owner_ip[addr][0] != i:
+            ctx.error(
+                "V-29",
+                f"clusters[{i}].vip.address",
+                f"VIP {addr}이(가) clusters[{owner_ip[addr][0]}]의 {owner_ip[addr][1]} IP와 같습니다.",
+                "VIP는 어떤 서버 IP와도 달라야 합니다.",
+            )
+    # cluster sections that reference a host of another cluster
+    all_names = {n: idx for n, (idx, _ip) in owner_name.items()}
+    for i, c, sl in slices:
+        own = {h.get("name") for h in sl["hosts"] if isinstance(h, dict)}
+        for path, ref in _refs(sl["cluster"]):
+            if isinstance(ref, str) and ref not in own and all_names.get(ref, i) != i:
+                ctx.error(
+                    "V-30",
+                    _map_v2_path(path, i, c),
+                    f"'{ref}'은(는) clusters[{all_names[ref]}]의 서버인데 clusters[{i}]가 참조합니다.",
+                    "클러스터는 자기 hosts의 서버만 참조할 수 있습니다. 클러스터마다 DB, Mongo, Redis가 따로 있습니다.",
+                )
+
+
+def validate_add_node(answer: Any, targets: list[str], catalog: Catalog | None = None) -> list[Finding]:
+    """V-27 (ERROR): an --add-node target holds a paired role (config-db, reporting-db, mongo, redis,
+    sentinel, config-server). Only N+1 roles (rtp, web, screen, ...) can be added while running.
+    Unknown target names are reported as V-05.
+    """
+    cat = catalog if catalog is not None else load_catalog()
+    ctx = _Ctx()
+    if not isinstance(answer, dict):
+        return ctx.findings
+    for name in targets:
+        cluster = find_node_cluster(answer, name)
+        if cluster is None:
+            ctx.error(
+                "V-05",
+                "add_node",
+                f"증설 대상 '{name}'이(가) 응답 파일 hosts에 없습니다.",
+                "응답 파일 hosts[]에 새 서버를 먼저 추가하고 bp-validate로 검증하세요.",
+                node=name,
+            )
+            continue
+        model = build_model(answer, cat, cluster)
+        paired = [r for r in compute_node_roles(model, cat)[name].roles if cat.role_is_paired(r)]
+        if paired:
+            ctx.error(
+                "V-27",
+                f"hosts.{name}",
+                "증설 대상 {}에 짝이 있는 역할({})이 있습니다.".format(name, ", ".join(paired)),
+                "DB, Mongo, Redis, Sentinel, Config Server는 운영 중 증설할 수 없습니다. "
+                "RTP처럼 짝이 없는 서버만 --add-node로 추가하세요.",
+                node=name,
+            )
+    return ctx.findings
+
+
+def _pair_groups(cl: dict) -> list[tuple[str, list[str]]]:
+    """Redundant pair groups of an effective cluster: (path, host names). Same groups as the manager check."""
+    groups: list[tuple[str, list[str]]] = []
+
+    def pair(path: str, *vals: Any) -> None:
+        out: list[str] = []
+        for v in vals:
+            out.extend(v if isinstance(v, list) else [v])
+        groups.append((path, [n for n in out if isinstance(n, str) and n]))
+
+    for key in ("config_db", "reporting_db"):
+        d = cl.get(key) or {}
+        pair(f"cluster.{key}", d.get("master"), d.get("slave"))
+    mongo = cl.get("mongo") or {}
+    pair("cluster.mongo", mongo.get("members") or [], mongo.get("arbiter"))
+    redis = cl.get("redis") or {}
+    pair("cluster.redis", redis.get("master"), redis.get("replica"))
+    pair("cluster.redis.sentinels", redis.get("sentinels") or [])
+    pair("cluster.web", cl.get("web") or [])
+    return groups
+
+
+def validate_placement(answer: Any, placement: Any, catalog: Catalog | None = None) -> list[Finding]:
+    """V-31 (WARN): redundant pair members on the same physical host.
+
+    placement: {host name: physical host id} (ESXi or KVM host); hosts missing from it are not checked.
+    The answer file stays free of placement data (it is hashed into the site fingerprint).
+    single mode is never checked.
+    """
+    cat = catalog if catalog is not None else load_catalog()
+    ctx = _Ctx()
+    if not isinstance(answer, dict) or not isinstance(placement, dict) or not placement:
+        return ctx.findings
+    where = {str(k): str(v) for k, v in placement.items() if v not in (None, "")}
+    for index, (_name, sl) in enumerate(cluster_slices(answer)):
+        model = build_model(sl, cat)
+        if model.mode == "single":
+            continue
+        prefix = f"clusters[{index}]." if is_v2(answer) else ""
+        for path, members in _pair_groups(model.cluster):
+            by_host: dict[str, list[str]] = {}
+            for m in dict.fromkeys(members):
+                if m in where:
+                    by_host.setdefault(where[m], []).append(m)
+            for phys, same in by_host.items():
+                if len(same) > 1:
+                    ctx.warn(
+                        "V-31",
+                        prefix + path,
+                        "이중화 짝 {}이(가) 같은 물리 호스트({})에 놓입니다.".format(", ".join(same), phys),
+                        "호스트 하나가 죽으면 짝이 함께 죽습니다. 다른 물리 호스트에 배치하는 것을 권장합니다.",
+                    )
+    return ctx.findings
 
 
 def _v22(ctx: _Ctx, answer: dict, cat: Catalog) -> None:

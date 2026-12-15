@@ -1,0 +1,10 @@
+rule: V-30
+level: ERROR
+base: 2clusters
+pass:
+  - {}
+fail:
+  - patch:                                             # the same host listed in both clusters
+      "clusters[1].hosts[0].name": c1-app1
+      "clusters[1].hosts[0].ip": 10.0.6.11
+  - patch: {"clusters[1].web": [c1-app1, c2-app2]}       # cluster section points at a host of another cluster

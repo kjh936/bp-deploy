@@ -25,6 +25,8 @@ import traceback
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from . import derive
 from . import inputs as inputs_mod
 from . import runner as runner_mod
@@ -40,7 +42,7 @@ from .errors import (
     BpError,
 )
 from .inventory import build_files, secrets_document, write_inventory
-from .model import load_answer, load_catalog, load_secrets_input
+from .model import find_node_cluster, is_v2, load_answer, load_catalog, load_secrets_input
 from .validate import (
     Finding,
     check_avx,
@@ -259,7 +261,11 @@ def prepare_main(argv: list[str] | None = None, *, runner: Any = None, sleep: An
             )
 
         if master is not None:
-            secrets = derive.merge_secrets(derive.derive_secrets(master, site_name), collected.secrets_input)
+            # schema v2: every cluster gets its own values (HKDF info "bp-deploy/v2/<cluster>/<item>")
+            secret_cluster = find_node_cluster(answer, collected.node_name) if is_v2(answer) else None
+            secrets = derive.merge_secrets(
+                derive.derive_secrets(master, site_name, cluster=secret_cluster), collected.secrets_input
+            )
         else:
             secrets = derive.secrets_from_input(collected.secrets_input)
         opts_auth = isinstance(answer.get("options"), dict) and answer["options"].get("mongo_auth") is True
@@ -552,6 +558,16 @@ def firstboot_main(argv: list[str] | None = None, *, prepare: Any = None) -> int
         lock.release()
 
 
+def _inventory_clusters(inventory: Path) -> list[str]:
+    """Cluster names (cluster_<name> groups) of an inventory.yml written by F05."""
+    try:
+        doc = yaml.safe_load(inventory.read_text(encoding="utf-8"))
+        children = doc["all"]["children"]
+    except (OSError, yaml.YAMLError, KeyError, TypeError):
+        return []
+    return sorted(g[len("cluster_") :] for g in children if isinstance(g, str) and g.startswith("cluster_"))
+
+
 def cluster_join_main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="bp-cluster-join", description="컨트롤러에서 클러스터를 연결합니다(J00~J90). single은 --local."
@@ -617,6 +633,13 @@ def cluster_join_main(argv: list[str] | None = None) -> int:
             + "\n"
         )
         return EXIT_NO_INPUT
+    if args.cluster is not None:
+        own = _inventory_clusters(paths.inventory)
+        if own and args.cluster not in own:
+            return _usage_error(
+                f"inventory에 클러스터 '{args.cluster}'가 없습니다(있는 클러스터: {', '.join(own) or '-'}).",
+                "클러스터마다 그 클러스터의 컨트롤러에서 따로 실행합니다. 이름을 확인하세요.",
+            )
     lock = runner_mod.Lock(paths.lock)
     if not lock.acquire():
         sys.stderr.write(

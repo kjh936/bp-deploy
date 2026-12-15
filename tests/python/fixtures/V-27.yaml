@@ -1,0 +1,11 @@
+rule: V-27
+level: ERROR
+call: add_node
+base: ha6-lab
+pass:
+  - args: {targets: [bp-rtp1]}
+  - args: {targets: [bp-rtp1, bp-rtp2]}
+fail:
+  - args: {targets: [bp-db2]}     # config-db slave, mongo, redis replica
+  - args: {targets: [bp-app1]}    # config-server, mongo arbiter, sentinel
+  - args: {targets: [bp-rtp1, bp-db1]}

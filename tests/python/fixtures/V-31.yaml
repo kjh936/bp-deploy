@@ -1,0 +1,11 @@
+rule: V-31
+level: WARN
+call: placement
+base: ha6-lab
+pass:
+  - args:
+      placement: {bp-db1: esx1, bp-db2: esx2, bp-app1: esx3, bp-app2: esx1, bp-rtp1: esx1, bp-rtp2: esx1}
+  - args: {placement: {}}                              # no placement data: not checked
+fail:
+  - args: {placement: {bp-db1: esx1, bp-db2: esx1, bp-app1: esx3, bp-app2: esx2}}       # db1 and db2 together
+  - args: {placement: {bp-app1: kvm-a, bp-app2: kvm-a, bp-db1: kvm-b, bp-db2: kvm-c}}   # web pair together
