@@ -25,3 +25,7 @@ pyinstaller manager/packaging/manager.spec
 ## 이미지 제작과 Packer 플러그인
 
 이미지 제작 화면이 만드는 빌드 스크립트는 `packer init`(플러그인 내려받기)을 **저장소 모드가 online이고 설치된 플러그인이 하나도 없을 때만** 실행합니다(`packer plugins installed`로 확인). offline 모드에서는 내려받지 않으므로, 폐쇄망 빌드 서버에는 Packer 플러그인을 미리 설치해 두세요.
+
+## GitHub Actions로 빌드 (Windows PC 없이)
+
+`.github/workflows/build-manager-exe.yml`이 Windows 러너에서 같은 명령으로 exe를 만듭니다. main에 `manager/`, `bpdeploy/`, `catalog/`가 바뀌거나 PR이 올라오면 자동으로 돌고, Actions 탭의 [Run workflow]로 손으로도 돌릴 수 있습니다. 결과는 실행 화면 아래 Artifacts의 `bp-deploy-manager-exe`(zip 안에 exe와 SHA-256)에서 내려받습니다. 보관 기간은 30일입니다. 코드 서명은 하지 않으므로 처음 실행 때 SmartScreen 경고가 나올 수 있습니다.

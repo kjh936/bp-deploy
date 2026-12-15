@@ -1,0 +1,57 @@
+# Builds bp-deploy-manager.exe on a Windows runner and uploads it as a workflow artifact.
+# Download: Actions tab -> "Build manager exe" -> latest run -> Artifacts -> bp-deploy-manager-exe.
+---
+name: Build manager exe
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "manager/**"
+      - "bpdeploy/**"
+      - "catalog/**"
+      - ".github/workflows/build-manager-exe.yml"
+  pull_request:
+    paths:
+      - "manager/**"
+      - "bpdeploy/**"
+      - "catalog/**"
+      - ".github/workflows/build-manager-exe.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r manager/requirements.txt pyinstaller
+
+      - name: Build exe
+        run: pyinstaller --noconfirm manager/packaging/manager.spec
+
+      - name: Smoke check
+        shell: pwsh
+        run: |
+          if (-not (Test-Path dist\bp-deploy-manager.exe)) { throw "dist\bp-deploy-manager.exe was not produced" }
+          Get-Item dist\bp-deploy-manager.exe | Format-List Name, Length
+          (Get-FileHash dist\bp-deploy-manager.exe -Algorithm SHA256).Hash | Out-File -Encoding ascii dist\bp-deploy-manager.exe.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bp-deploy-manager-exe
+          path: |
+            dist/bp-deploy-manager.exe
+            dist/bp-deploy-manager.exe.sha256
+          retention-days: 30
