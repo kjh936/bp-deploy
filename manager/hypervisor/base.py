@@ -48,6 +48,11 @@ class VmSpec:
     placement: dict[str, Any] = field(default_factory=dict)
     image_ref: str = ""
     seed_iso: bytes | None = None
+    # VMware only (stage 3). input_mode: how the VM gets its input: ovf_properties (vCenter), seed_iso, guestinfo.
+    topology: str = ""
+    input_mode: str = "seed_iso"
+    # OVF property values or guestinfo.bp.<key> values (keys like "bp.hostname"). May hold the site passphrase.
+    properties: dict[str, str] = field(default_factory=dict, repr=False)
 
 
 @dataclass
@@ -65,6 +70,11 @@ ProgressFn = Callable[[int, str], None]
 
 class Hypervisor(ABC):
     config: HypervisorConfig
+    # False for VMware: the OVA is sent with every VM (ImportVApp), nothing stays on the host between VMs.
+    uploads_image: bool = True
+    supports_anti_affinity: bool = False
+    # Set by the caller before create_vm to get byte-level progress (percent, step text) inside one VM.
+    on_progress: ProgressFn | None = None
 
     @abstractmethod
     def probe_fingerprint(self) -> tuple[str, str]:
@@ -98,6 +108,10 @@ class Hypervisor(ABC):
         """Reference passed to create_vm as VmSpec.image_ref (a path for KVM). Optional override."""
         return f"{target}/{sha256}"
 
+    def register_local_image(self, local_path: str, target: str, sha256: str) -> str:
+        """For hypervisors with uploads_image False: check the local file and return the image_ref for create_vm."""
+        return self.image_location(target, sha256)
+
     @abstractmethod
     def create_vm(self, spec: VmSpec, on_created: Callable[[CreatedResource], None]) -> str:
         """Create disks and the VM and return the VM ref.
@@ -113,6 +127,10 @@ class Hypervisor(ABC):
         TODO(lead): optional method added in stage 2 (not in the stage 1 abstract class).
         """
         return []
+
+    def create_anti_affinity_rule(self, cluster: str, name: str, vm_refs: list[str]) -> CreatedResource:
+        """VM-VM separation rule (vCenter DRS). Optional; only when supports_anti_affinity."""
+        raise NotImplementedError
 
     @abstractmethod
     def power_on(self, ref: str) -> None: ...
