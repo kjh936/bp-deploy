@@ -1,0 +1,30 @@
+---
+# Compute the list of services that must be disabled (catalog + design + BP RPM unit files).
+- name: Load the role catalog
+  ansible.builtin.include_vars:
+    file: "{{ bp_image_services_catalog_dir }}/roles.yaml"
+    name: bp_image_services_catalog
+  tags: [B70, B80, verify]
+
+- name: List files of the BP RPMs
+  ansible.builtin.command: "rpm -ql {{ bp_image_services_bp_packages | join(' ') }}"  # noqa: command-instead-of-module
+  register: bp_image_services_bp_files
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: [B70, B80, verify]
+
+- name: Collect service names to disable
+  ansible.builtin.set_fact:
+    bp_image_services_disable: >-
+      {{ (bp_image_services_catalog.roles.values() | map(attribute='services') | flatten
+          + bp_image_services_catalog.bp_autostart_controlled
+          + bp_image_services_design_disable
+          + bp_image_services_extra
+          + (bp_image_services_bp_files.stdout_lines
+             | select('match', bp_image_services_unit_globs)
+             | map('basename') | map('regex_replace', '\.service$', '') | list))
+         | difference(bp_image_services_keep_enabled)
+         | difference([bp_image_services_firstboot_unit | regex_replace('\.service$', '')])
+         | unique | sort }}
+  tags: [B70, B80, verify]

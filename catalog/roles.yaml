@@ -111,6 +111,8 @@ roles:
     position_rules: priority by cluster.web order
     # TODO(BP 확인) [추정] priority values in web list order
     priorities: [150, 100, 50]
+    # TODO(BP 확인) [추정] OVF wizard has no virtual_router_id field (OI-27)
+    default_virtual_router_id: 51
 
   users-auth:
     source: cluster.users_auth

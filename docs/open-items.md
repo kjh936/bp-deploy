@@ -41,3 +41,14 @@
 - [ ] OI-23 ESXi 단독 호스트에서 `guestinfo.bp.*` extraConfig로 값이 VM 안에 전달되는지 (T-21)
 - [ ] OI-24 KVM에서 만든 이미지를 VMware에서 띄울 때 initramfs에 `vmw_pvscsi`·`vmxnet3`가 들어 있는지 (`lsinitrd`, T-12)
 - [ ] OI-25 `aio-full` 개발기 사양과 InfluxDB 8088 비활성 확인 (T-15)
+
+## 1단계에서 추가된 확인 항목
+
+- [ ] OI-26 BP systemd 유닛 이름과 Users Auth RPM 이름. B70은 BP RPM 파일 목록의 유닛과 catalog `bp_autostart_controlled`를 disable (`bp_image_services_extra`로 추가 가능)
+- [ ] OI-27 VRRP `virtual_router_id` 기본값 51 (`catalog/roles.yaml` `roles.vrrp.default_virtual_router_id`), 고객망에서 겹치지 않는지
+- [ ] OI-28 설계서 OVF 속성 표에 `bp.site_name`(D-30)과 숨김 속성 `bp.option.<topology>.<slot>`(D-31)을 추가할지 설계서 담당자 확인. 지금은 구현에만 있음
+- [ ] OI-29 노드 이름 속성 `bp.node_name`(OVF 속성 표) vs `bp.hostname`(템플릿 사용자 지정 표) 통일 (D-25)
+- [ ] OI-30 서드파티 저장소 baseurl·패키지 이름, 봉인 때 되돌릴 BP 설정 파일 목록 (`bp_image_thirdparty`, `bp_image_seal` defaults, [추정])
+- [ ] OI-31 `Property`의 `ovf:configuration`(공백 구분)을 vCenter가 지키는지, `ValueMap`(시간대), `MinLen`, `uint8` 범위 표시 (T-12)
+- [ ] OI-32 `systemd/bp-firstboot.service`가 아직 없음 — 2단계 firstboot에서 만들어야 B50이 통과
+- [ ] OI-33 vCenter가 고른 배포 옵션(configuration)의 속성만 ovfEnv에 넣는지, 숨김 속성 `bp.option.<topology>.<slot>`으로 슬롯을 알 수 있는지 (D-31, T-12)

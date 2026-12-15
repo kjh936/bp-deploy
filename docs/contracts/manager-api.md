@@ -92,6 +92,7 @@
 {
   "schema_version": 1,
   "name": "acme-seoul",
+  "site_name": "acme-seoul",
   "path": "C:\\Users\\me\\bp\\acme-seoul.bpproj",
   "hypervisors": [{"id": "kvm-01", "kind": "kvm", "address": "10.0.0.5", "port": 22, "username": "deploy", "trusted_fingerprint": "SHA256:..."}],
   "image": {"id": "img-...", "path": "D:\\images\\bp-5.x.y-ol9.6-b03.qcow2"},
@@ -118,6 +119,8 @@
 | GET | `/api/hypervisors/{id}/inventory` | | `{"hosts": [...], "clusters": [...], "datastores": [{"name", "free_gb"}], "networks": [...], "pools": [...]}` (KVM은 pools·networks, VMware는 datacenter·cluster·host·datastore·portgroup) |
 
 `trusted`가 false인 하이퍼바이저로는 업로드·배포를 하지 않습니다(409).
+
+`test`는 지문을 신뢰하기 전(`trusted_fingerprint` 없음 또는 다름)에는 **로그인하지 않고** SSH 호스트 키·TLS 인증서 지문만 읽어 `{"ok": true, "fingerprint", "fingerprint_kind", "trusted": false, "info": null}`을 돌려줍니다. 계정 정보는 `trust` 뒤의 `test`에서만 씁니다(설계서 보안 규칙, D-33).
 
 `test`의 `info`에는 `"standalone_esxi": bool`과 `"cpu_avx": bool | null`도 넣습니다. ESXi 단독(vCenter 없음)은 OVF 속성을 VM에 전달하지 않으므로, 이 하이퍼바이저에 놓이는 VM은 `vmware_input`(6단계)에 따라 seed ISO 또는 `guestinfo.bp.*` extraConfig로 입력을 넘깁니다.
 

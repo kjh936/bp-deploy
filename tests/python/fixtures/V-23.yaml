@@ -1,0 +1,7 @@
+rule: V-23
+level: ERROR
+call: fingerprints
+pass:
+  - args: {fingerprints: {bp-db1: 3fa91c0d, bp-db2: 3fa91c0d}}
+fail:
+  - args: {fingerprints: {bp-db1: 3fa91c0d, bp-db2: 3fa91c0d, bp-app1: 0badf00d}}

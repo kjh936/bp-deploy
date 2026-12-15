@@ -1,0 +1,46 @@
+---
+# B80 bp_image_seal defaults. Source: design "봉인(seal) 단계에서 지우는 것".
+bp_image_seal_catalog_dir: "{{ (playbook_dir ~ '/../../catalog') | realpath }}"
+bp_image_seal_machine_id: /etc/machine-id
+bp_image_seal_dbus_machine_id: /var/lib/dbus/machine-id
+bp_image_seal_random_seed: /var/lib/systemd/random-seed
+bp_image_seal_ssh_dir: /etc/ssh
+bp_image_seal_ssh_pattern: "ssh_host_*"
+bp_image_seal_nm_dir: /etc/NetworkManager/system-connections
+# Directories emptied (the directory itself stays). mysql and mongo come from catalog data_paths.
+# [추정] redis data path comes from the design table, not from the catalog.
+bp_image_seal_redis_dir: /var/lib/redis
+bp_image_seal_clean_dirs_extra:
+  - /var/log/servicepattern
+  - /var/log/bp-deploy
+  - /var/lib/bp-deploy
+  - /etc/bp-deploy
+  - /var/log/journal
+# Single files removed. Also keeps the build host out of the image: DHCP leases, persistent NIC rules,
+# the SSH key used to build (not in the design table; added for security, set to [] to keep).
+# Build leftovers: build.yaml, the kickstart %post log, the uploaded tool archive and the old staging directory.
+bp_image_seal_remove_files:
+  - /opt/bp-deploy-src
+  - /root/build.yaml
+  - /root/ks-post.log
+  - /root/bp-deploy-src.tar.gz
+  - /root/.bash_history
+  - /etc/udev/rules.d/70-persistent-net.rules
+  - /root/.ssh/authorized_keys
+  - /root/.ssh/known_hosts
+bp_image_seal_remove_globs:
+  - { path: /var/lib/NetworkManager, pattern: "*.lease" }
+  - { path: /etc/sysconfig/network-scripts, pattern: "ifcfg-*" }
+# BP config files restored to the RPM default (copy kept by B50). A file without a default is removed.
+bp_image_seal_bp_config_files:
+  - /etc/servicepattern/Configuration.cfg
+  - /etc/servicepattern/cfgserver.cfg
+  - /etc/servicepattern/server.pem
+bp_image_seal_defaults_dir: /opt/bp-deploy/rpm-defaults
+bp_image_seal_dnf_cache: /var/cache/dnf
+# These must not be running while their data directories are emptied.
+bp_image_seal_data_services: [mariadb, mongod, redis]
+# A VM with one of these files was deployed; sealing it needs --force (exit code 8 in bin/bp-image-seal).
+bp_image_seal_deployed_markers:
+  - /var/lib/bp-deploy/state/F90.json
+  - /etc/bp-deploy/answer.yaml

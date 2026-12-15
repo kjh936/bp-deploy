@@ -1,0 +1,32 @@
+---
+# Services check: no BP or DB service is enabled, bp-firstboot.service is. Also included by the seal role.
+- name: Compute the services that must be disabled
+  ansible.builtin.include_tasks: disable_list.yml
+  tags: [B70, B80, verify]
+
+- name: List enabled service unit files
+  ansible.builtin.command: systemctl list-unit-files --type=service --state=enabled --no-legend  # noqa: command-instead-of-module
+  register: bp_image_services_enabled_raw
+  changed_when: false
+  check_mode: false
+  tags: [B70, B80, verify]
+
+- name: Verify only the expected services are enabled
+  ansible.builtin.assert:
+    that:
+      - bp_image_services_enabled_bad | length == 0
+      - bp_image_services_enabled_missing | length == 0
+    fail_msg: >-
+      무엇이: enable된 BP·DB 서비스가 있거나({{ bp_image_services_enabled_bad | join(', ') }})
+      꼭 켜져야 할 서비스가 꺼져 있습니다({{ bp_image_services_enabled_missing | join(', ') }}).
+      왜: 이미지는 bp-firstboot.service만 켜 둬야 첫 부팅에 BP·DB가 뜨지 않습니다.
+      다음 할 일: 'bp-image-build --tags B70'으로 다시 실행하세요.
+    quiet: true
+  vars:
+    bp_image_services_enabled_names: >-
+      {{ bp_image_services_enabled_raw.stdout_lines | map('split') | map('first') | list }}
+    bp_image_services_enabled_bad: >-
+      {{ bp_image_services_enabled_names | intersect(bp_image_services_disable | map('regex_replace', '$', '.service') | list) }}
+    bp_image_services_enabled_missing: "{{ bp_image_services_must_enable | difference(bp_image_services_enabled_names) }}"
+  when: not ansible_check_mode
+  tags: [B70, B80, verify]

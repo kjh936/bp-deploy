@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Environment
+     xmlns="http://schemas.dmtf.org/ovf/environment/1"
+     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+     xmlns:oe="http://schemas.dmtf.org/ovf/environment/1"
+     xmlns:ve="http://www.vmware.com/schema/ovfenv"
+     oe:id=""
+     ve:vCenterId="vm-4242">
+   <PlatformSection>
+      <Kind>VMware ESXi</Kind>
+      <Version>7.0.3</Version>
+      <Vendor>VMware, Inc.</Vendor>
+      <Locale>en</Locale>
+   </PlatformSection>
+   <PropertySection>
+         <Property oe:key="bp.hostname" oe:value="bp-aio"/>
+         <Property oe:key="bp.ip" oe:value="10.0.6.50"/>
+         <Property oe:key="bp.prefix" oe:value="24"/>
+         <Property oe:key="bp.gateway" oe:value="10.0.6.1"/>
+         <Property oe:key="bp.dns" oe:value="10.0.6.2"/>
+         <Property oe:key="bp.ntp" oe:value="10.0.6.1"/>
+         <Property oe:key="bp.timezone" oe:value="UTC"/>
+         <Property oe:key="bp.cluster_cidr" oe:value="10.0.6.0/24"/>
+         <Property oe:key="bp.public_hostname" oe:value="cc-dev.example.com"/>
+         <Property oe:key="bp.bp_version" oe:value="5.x.y"/>
+         <Property oe:key="bp.site_name" oe:value="acme-dev"/>
+         <Property oe:key="bp.option.single.aio-full" oe:value="1"/>
+         <Property oe:key="bp.site_passphrase" oe:value="correct horse battery staple"/>
+         <Property oe:key="bp.site_passphrase_confirm" oe:value="correct horse battery staple"/>
+   </PropertySection>
+   <ve:EthernetAdapterSection>
+      <ve:Adapter ve:mac="00:50:56:aa:bb:cc" ve:network="Management" ve:unitNumber="7"/>
+   </ve:EthernetAdapterSection>
+</Environment>

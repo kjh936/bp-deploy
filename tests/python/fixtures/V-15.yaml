@@ -1,0 +1,7 @@
+rule: V-15
+level: WARN
+base: ha6-lab
+pass:
+  - {}
+fail:
+  - patch: {"hosts[4].roles": [rtp, elastic]}

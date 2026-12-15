@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""export-ova: VMware export (design "내보내기 > VMware (OVA)").
+
+1. qemu-img convert -O vmdk -o subformat=streamOptimized  (skipped with --vmdk)
+2. render packaging/bp.ovf.j2 from catalog/topologies.yaml
+3. SHA-256 manifest (.mf), tar -> .ova   (no ovftool needed)
+4. ovftool --schemaValidate only when ovftool is installed
+5. <name>.ova.sha256
+
+Output name: bp-<BP version>-ol<OS>-b<build>.ova. Use the SAME build as the qcow2.
+"""
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+
+import jinja2
+import yaml
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import image_naming  # noqa: E402
+import ova_pack  # noqa: E402
+import render_ovf  # noqa: E402
+
+
+def run(argv=None):
+    parser = argparse.ArgumentParser(description="빌드 디스크에서 OVA를 만듭니다 (ovftool 없이 tar + .mf).")
+    parser.add_argument("--src", help="봉인된 빌드 디스크(build.qcow2)")
+    parser.add_argument("--vmdk", help="이미 변환한 streamOptimized vmdk (--src 대신)")
+    image_naming.add_name_arguments(parser)
+    parser.add_argument("--out-dir", required=True)
+    parser.add_argument("--catalog", default=render_ovf.DEFAULT_CATALOG)
+    parser.add_argument("--template", default=render_ovf.DEFAULT_TEMPLATE)
+    args = parser.parse_args(argv)
+
+    try:
+        name = image_naming.make_image_name(args.bp_version, args.os_release, args.build)
+    except ValueError as exc:
+        sys.stderr.write("무엇이: %s\n다음 할 일: 인자를 고치세요.\n" % exc)
+        return 2
+    if not args.src and not args.vmdk:
+        sys.stderr.write("무엇이: --src 또는 --vmdk가 필요합니다.\n다음 할 일: 봉인된 build.qcow2를 지정하세요.\n")
+        return 2
+
+    os.makedirs(args.out_dir, exist_ok=True)
+    disk_name = "%s-disk1.vmdk" % name.base
+    disk_path = os.path.join(args.out_dir, disk_name)
+    if args.vmdk:
+        if os.path.abspath(args.vmdk) != os.path.abspath(disk_path):
+            shutil.copyfile(args.vmdk, disk_path)
+    else:
+        if shutil.which("qemu-img") is None:
+            sys.stderr.write("무엇이: qemu-img가 없습니다.\n다음 할 일: qemu-img 패키지를 설치하세요.\n")
+            return 4
+        cmd = ["qemu-img", "convert", "-O", "vmdk", "-o", "subformat=streamOptimized", args.src, disk_path]
+        sys.stdout.write("+ %s\n" % " ".join(cmd))
+        if subprocess.run(cmd, check=False).returncode != 0:  # noqa: S603
+            sys.stderr.write("무엇이: vmdk 변환에 실패했습니다.\n다음 할 일: 입력 디스크와 여유 공간을 확인하세요.\n")
+            return 4
+
+    ovf_path = os.path.join(args.out_dir, image_naming.image_file(name, "ovf"))
+    ova_path = os.path.join(args.out_dir, image_naming.image_file(name, "ova"))
+    text = render_ovf.render(render_ovf.load_catalog(args.catalog), args.template, bp_version=name.bp_version,
+                             os_release=name.os_release, build=name.build, disk_file=disk_name,
+                             disk_size=os.path.getsize(disk_path))
+    with open(ovf_path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+
+    ova_pack.make_ova(ovf_path, [disk_path], ova_path)
+    problems = ova_pack.verify_ova(ova_path)
+    if problems:
+        sys.stderr.write("무엇이: 만든 OVA의 검사에 실패했습니다: %s\n다음 할 일: 출력 폴더를 비우고 다시 실행하세요.\n" % "; ".join(problems))
+        return 4
+    rc = ova_pack.ovftool_validate(ovf_path)
+    if rc is None:
+        sys.stdout.write("ovftool이 없어 --schemaValidate는 건너뛰었습니다.\n")
+    elif rc != 0:
+        sys.stderr.write("무엇이: ovftool --schemaValidate가 실패했습니다.\n다음 할 일: 위 출력의 오류를 확인하세요.\n")
+        return 4
+    side = ova_pack.write_sha256_sidecar(ova_path)
+    sys.stdout.write("만든 파일: %s\n만든 파일: %s\n" % (ova_path, side))
+    return 0
+
+
+def main(argv=None):
+    try:
+        return run(argv)
+    except ova_pack.OvaError as exc:
+        sys.stderr.write("%s\n" % exc)
+    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError, jinja2.TemplateError, tarfile.TarError) as exc:
+        sys.stderr.write("무엇이: OVA를 만들지 못했습니다 (%s).\n왜: 파일 읽기·쓰기 또는 catalog/topologies.yaml 형식 문제입니다.\n"
+                         "다음 할 일: 출력 폴더의 권한과 여유 공간, 입력 파일을 확인하고 다시 실행하세요.\n" % type(exc).__name__)
+    return 4
+
+
+if __name__ == "__main__":
+    sys.exit(main())

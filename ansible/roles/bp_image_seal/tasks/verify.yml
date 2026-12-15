@@ -1,0 +1,56 @@
+---
+# Sealed-state check (T-13 precondition). `bin/bp-image-seal --verify` runs only these tasks.
+- name: Check machine-id
+  ansible.builtin.stat:
+    path: "{{ bp_image_seal_machine_id }}"
+  register: bp_image_seal_v_machine_id
+  tags: [B80, verify]
+
+- name: Find SSH host keys left
+  ansible.builtin.find:
+    paths: "{{ bp_image_seal_ssh_dir }}"
+    patterns: "{{ bp_image_seal_ssh_pattern }}"
+  register: bp_image_seal_v_ssh
+  tags: [B80, verify]
+
+- name: Find NetworkManager profiles left
+  ansible.builtin.find:
+    paths: "{{ bp_image_seal_nm_dir }}"
+    patterns: "*"
+    file_type: any
+  register: bp_image_seal_v_nm
+  tags: [B80, verify]
+
+- name: Find entries left in data directories
+  ansible.builtin.find:
+    paths: "{{ item }}"
+    patterns: "*"
+    file_type: any
+    hidden: true
+  loop: "{{ bp_image_seal_all_dirs }}"
+  register: bp_image_seal_v_dirs
+  tags: [B80, verify]
+
+- name: Verify the image is sealed
+  ansible.builtin.assert:
+    that:
+      - not bp_image_seal_v_machine_id.stat.exists or bp_image_seal_v_machine_id.stat.size == 0
+      - bp_image_seal_v_ssh.files | length == 0
+      - bp_image_seal_v_nm.files | length == 0
+      - bp_image_seal_v_dirs.results | map(attribute='files') | flatten | length == 0
+    fail_msg: >-
+      무엇이: 봉인이 끝나지 않았습니다 (machine-id 크기 {{ bp_image_seal_v_machine_id.stat.size | default(0) }},
+      SSH host key {{ bp_image_seal_v_ssh.files | length }}개,
+      NM 프로파일 {{ bp_image_seal_v_nm.files | length }}개,
+      남은 데이터·로그 {{ bp_image_seal_v_dirs.results | map(attribute='files') | flatten | length }}개).
+      왜: 복제한 VM이 같은 신분증을 갖게 됩니다.
+      다음 할 일: 'bp-image-seal'을 다시 실행하세요.
+    quiet: true
+  when: not ansible_check_mode
+  tags: [B80, verify]
+
+- name: Verify enabled services
+  ansible.builtin.include_role:
+    name: "{{ playbook_dir }}/../roles/bp_image_services"  # noqa: role-name[path]
+    tasks_from: verify.yml
+  tags: [B80, verify]

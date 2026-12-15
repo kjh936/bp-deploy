@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""export-qcow2: KVM export (design "내보내기 > KVM (qcow2)").
+
+1. virt-sysprep --operations machine-id,ssh-hostkeys,logfiles,bash-history   (on a COPY of the build image)
+2. virt-sparsify --compress
+3. <name>.qcow2.sha256 (sha256sum format)
+
+The input image is never modified: sealing a copy keeps the build image reusable for the OVA export.
+Output name: bp-<BP version>-ol<OS>-b<build>.qcow2.
+"""
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import image_naming  # noqa: E402
+import ova_pack  # noqa: E402
+
+SYSPREP_OPS = "machine-id,ssh-hostkeys,logfiles,bash-history"
+
+
+def run(cmd, dry_run):
+    sys.stdout.write("+ %s\n" % " ".join(cmd))
+    if dry_run:
+        return 0
+    return subprocess.run(cmd, check=False).returncode  # noqa: S603
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="봉인된 빌드 디스크에서 배포용 qcow2를 만듭니다.")
+    parser.add_argument("--src", required=True, help="봉인된 빌드 디스크(build.qcow2)")
+    image_naming.add_name_arguments(parser)
+    parser.add_argument("--out-dir", required=True)
+    parser.add_argument("--dry-run", action="store_true", help="명령만 출력")
+    args = parser.parse_args(argv)
+
+    try:
+        name = image_naming.make_image_name(args.bp_version, args.os_release, args.build)
+    except ValueError as exc:
+        sys.stderr.write("무엇이: %s\n다음 할 일: 인자를 고치세요.\n" % exc)
+        return 2
+    if not os.path.isfile(args.src):
+        sys.stderr.write("무엇이: 입력 디스크가 없습니다: %s\n다음 할 일: 봉인(B80)이 끝난 build.qcow2 경로를 확인하세요.\n" % args.src)
+        return 4
+    for tool in ("virt-sysprep", "virt-sparsify"):
+        if not args.dry_run and shutil.which(tool) is None:
+            sys.stderr.write("무엇이: %s가 없습니다.\n다음 할 일: libguestfs-tools를 설치하세요.\n" % tool)
+            return 4
+
+    os.makedirs(args.out_dir, exist_ok=True)
+    final = os.path.join(args.out_dir, image_naming.image_file(name, "qcow2"))
+    work = final + ".work"
+    sys.stdout.write("이미지 이름: %s\n" % name.base)
+    if not args.dry_run:
+        shutil.copyfile(args.src, work)
+    try:
+        if run(["virt-sysprep", "-a", work, "--operations", SYSPREP_OPS], args.dry_run) != 0:
+            sys.stderr.write("무엇이: virt-sysprep이 실패했습니다.\n다음 할 일: 디스크가 사용 중이 아닌지(VM 종료) 확인하세요.\n")
+            return 4
+        if run(["virt-sparsify", "--compress", work, final], args.dry_run) != 0:
+            sys.stderr.write("무엇이: virt-sparsify가 실패했습니다.\n다음 할 일: 임시 공간(TMPDIR) 여유를 확인하세요.\n")
+            return 4
+    finally:
+        if os.path.exists(work):
+            os.remove(work)
+    if not args.dry_run:
+        side = ova_pack.write_sha256_sidecar(final)
+        sys.stdout.write("만든 파일: %s\n만든 파일: %s\n" % (final, side))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

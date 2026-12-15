@@ -1,0 +1,4 @@
+# Managed by bp-image-build (B30). F25 (bp_tuning) re-applies these values on each VM.
+{% for key, value in bp_image_tuning_sysctl.items() %}
+{{ key }} = {{ value }}
+{% endfor %}

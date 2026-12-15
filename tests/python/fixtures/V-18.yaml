@@ -1,0 +1,12 @@
+rule: V-18
+level: ERROR
+base: ha6-lab
+pass:
+  - secrets: true
+fail:
+  - secrets: true
+    secrets_patch: {mariadb.root_password: "a b"}
+  - secrets: true
+    secrets_patch: {redis.password: "pa#ss"}
+  - secrets: true
+    secrets_patch: {redis.admin_password: "pa'ss"}

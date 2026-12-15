@@ -1,0 +1,98 @@
+---
+# Reboot decision. ansible-playbook runs with a local connection, so it cannot reboot itself:
+# it writes a marker and ends the play; bin/bp-image-build reboots (or tells the operator) and exits 7.
+- name: Check whether installed updates need a reboot
+  ansible.builtin.command: needs-restarting -r
+  register: bp_image_os_needs_restarting
+  changed_when: false
+  failed_when: bp_image_os_needs_restarting.rc not in [0, 1]
+  check_mode: false
+  tags: [B20]
+
+- name: Read the current boot id
+  ansible.builtin.slurp:
+    src: /proc/sys/kernel/random/boot_id
+  register: bp_image_os_boot_id
+  tags: [B20]
+
+- name: Check for an earlier reboot request
+  ansible.builtin.stat:
+    path: "{{ bp_image_os_reboot_marker }}"
+  register: bp_image_os_marker_stat
+  tags: [B20]
+
+- name: Read the earlier reboot request
+  ansible.builtin.slurp:
+    src: "{{ bp_image_os_reboot_marker }}"
+  register: bp_image_os_marker_content
+  when: bp_image_os_marker_stat.stat.exists
+  tags: [B20]
+
+- name: Evaluate reboot conditions
+  ansible.builtin.set_fact:
+    bp_image_os_selinux_pending: "{{ ansible_facts.selinux.status | default('disabled') == 'enabled' }}"
+    bp_image_os_uek_running: "{{ 'uek' in ansible_facts.kernel }}"
+    bp_image_os_reboot_asked_before: >-
+      {{ bp_image_os_marker_stat.stat.exists
+         and (bp_image_os_marker_content.content | default('') | b64decode | trim) != (bp_image_os_boot_id.content | b64decode | trim) }}
+  tags: [B20]
+
+- name: Stop when SELinux or UEK is still active after the requested reboot
+  ansible.builtin.fail:
+    msg: |-
+      무엇이: 재부팅 뒤에도 SELinux가 켜져 있거나 UEK 커널({{ ansible_facts.kernel }})로 부팅되었습니다.
+      왜: /etc/selinux/config 또는 grubby 기본 커널 설정이 적용되지 않았습니다.
+      다음 할 일: 'grubby --default-kernel'과 /etc/selinux/config를 확인하고 부팅 메뉴에서 RHCK를 고르세요.
+  when: bp_image_os_reboot_asked_before | bool and (bp_image_os_selinux_pending | bool or bp_image_os_uek_running | bool)
+  tags: [B20]
+
+- name: Decide the reboot request
+  ansible.builtin.set_fact:
+    bp_image_os_reboot_needed: >-
+      {{ bp_image_os_needs_restarting.rc == 1 or bp_image_os_selinux_pending | bool or bp_image_os_uek_running | bool }}
+  tags: [B20]
+
+- name: Create the build state directory
+  ansible.builtin.file:
+    path: "{{ bp_image_os_state_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  tags: [B20]
+
+- name: Write the reboot request
+  ansible.builtin.copy:
+    dest: "{{ bp_image_os_reboot_marker }}"
+    content: "{{ bp_image_os_boot_id.content | b64decode | trim }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+  when: bp_image_os_reboot_needed | bool
+  tags: [B20]
+
+- name: Clear the reboot request
+  ansible.builtin.file:
+    path: "{{ bp_image_os_reboot_marker }}"
+    state: absent
+  when: not (bp_image_os_reboot_needed | bool)
+  tags: [B20]
+
+- name: Report that a reboot is needed
+  ansible.builtin.debug:
+    msg: "재부팅이 필요합니다. 재부팅한 뒤 같은 명령(bp-image-build)을 다시 실행하세요."
+  when: bp_image_os_reboot_needed | bool
+  tags: [B20]
+
+- name: End the build run until the reboot is done
+  ansible.builtin.meta: end_play
+  when: bp_image_os_reboot_needed | bool
+  tags: [B20]
+
+- name: Verify RHCK and disabled SELinux
+  ansible.builtin.assert:
+    that:
+      - "'uek' not in ansible_facts.kernel"
+      - ansible_facts.selinux.status | default('disabled') != 'enabled'
+    quiet: true
+  tags: [B20]

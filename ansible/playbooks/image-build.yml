@@ -1,0 +1,34 @@
+---
+# B20-B70: golden image build on a clean OL 9.6+ VM (design "골든 이미지 제작 (OVA·qcow2)").
+# Run through bin/bp-image-build; build.yaml is passed as -e bp_image_build_file=<path>.
+# Every step can be re-run (idempotent). Tags are step IDs: --tags B30,B40.
+- name: Build the BP golden image (B20-B70)
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  pre_tasks:
+    - name: Load build.yaml
+      ansible.builtin.include_vars:
+        file: "{{ bp_image_build_file }}"
+        name: bp_image_cfg
+      tags: [always]
+
+    - name: Stop when build.yaml has no BP version
+      ansible.builtin.assert:
+        that:
+          - bp_image_cfg.bp_version is defined
+          - bp_image_cfg.bp_version | string | length > 0
+        fail_msg: >-
+          무엇이: build.yaml에 bp_version이 없습니다.
+          왜: 이미지 이름과 /etc/bp-image-release에 BP 버전이 필요합니다.
+          다음 할 일: 'bp-image-build --check build.yaml'로 점검한 뒤 다시 실행하세요.
+        quiet: true
+      tags: [always]
+
+  roles:
+    - { role: ../roles/bp_image_os, tags: [B20] }  # noqa: role-name[path]
+    - { role: ../roles/bp_image_tuning, tags: [B30] }  # noqa: role-name[path]
+    - { role: ../roles/bp_image_thirdparty, tags: [B40] }  # noqa: role-name[path]
+    - { role: ../roles/bp_image_bp, tags: [B50] }  # noqa: role-name[path]
+    - { role: ../roles/bp_image_pin, tags: [B60] }  # noqa: role-name[path]
+    - { role: ../roles/bp_image_services, tags: [B70] }  # noqa: role-name[path]

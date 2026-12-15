@@ -1,0 +1,37 @@
+---
+# B50 bp_image_bp defaults.
+bp_image_bp_tool_dir: /opt/bp-deploy
+# Directories of this repository that make up the tool on the VM (manager/ and client/ run elsewhere).
+bp_image_bp_tool_subdirs: [bin, bpdeploy, ansible, catalog, systemd, tools, packaging]
+# Directory the tool is copied from. Default: the checkout that holds this playbook.
+bp_image_bp_tool_src: "{{ (playbook_dir ~ '/../..') | realpath }}"
+bp_image_bp_link_dir: /usr/local/sbin
+bp_image_bp_commands:
+  - bp-firstboot
+  - bp-cluster-join
+  - bp-validate
+  - bp-status
+  - bp-deploy
+# bp-image-build and bp-image-seal are NOT linked: shipped images keep them only in <tool_dir>/bin
+# so that an operator does not run them on a deployed VM by accident.
+# Python and Ansible packages of the tool (design "패키지"). [추정] package names; verify against OL9 repos.
+bp_image_bp_tool_packages:
+  - ansible-core
+  - python3-pyyaml
+  - python3-jinja2
+  - python3-cryptography
+  - python3-PyMySQL
+  - python3-pymongo
+# Links removed when an older build created them.
+bp_image_bp_unlinked_commands: [bp-image-build, bp-image-seal]
+bp_image_bp_rpm_keys: [core, web, users_auth, list_api]
+bp_image_bp_check_rpms: [servicepattern-core, servicepattern-web]
+# Files restored by the seal step. The RPM defaults are copied here right after the RPM install.
+# TODO(BP 확인) [추정] file list from design "봉인" table; BP RPM may also create other state files.
+bp_image_bp_config_files:
+  - /etc/servicepattern/Configuration.cfg
+  - /etc/servicepattern/cfgserver.cfg
+  - /etc/servicepattern/server.pem
+bp_image_bp_defaults_dir: /opt/bp-deploy/rpm-defaults
+bp_image_bp_unit_dir: /etc/systemd/system
+bp_image_bp_firstboot_unit: bp-firstboot.service

@@ -1,0 +1,60 @@
+---
+# B40: third-party software (install only; services stay disabled, data is created at first boot).
+- name: Write third-party repository files
+  ansible.builtin.include_tasks: repos.yml
+  tags: [B40]
+
+- name: Install third-party packages
+  ansible.builtin.dnf:
+    name: "{{ bp_image_thirdparty_packages }}"
+    state: present
+  tags: [B40]
+
+- name: Install Redis from the pinned module stream
+  ansible.builtin.dnf:
+    name: "@{{ bp_image_thirdparty_redis_module }}"
+    enablerepo: "{{ bp_image_thirdparty_redis_repo }}"
+    state: present
+  tags: [B40]
+
+- name: Install optional packages from files
+  ansible.builtin.dnf:
+    name: "{{ bp_image_cfg.optional_rpms[item.key] }}"
+    state: present
+    disable_gpg_check: true
+  loop: "{{ (bp_image_cfg.packages | default({})) | dict2items | selectattr('value') | list }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: (bp_image_cfg.optional_rpms | default({})).get(item.key)
+  tags: [B40]
+
+- name: Install optional packages from repositories
+  ansible.builtin.dnf:
+    name: "{{ bp_image_thirdparty_optional_names[item.key] }}"
+    state: present
+  loop: "{{ (bp_image_cfg.packages | default({})) | dict2items | selectattr('value') | list }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: not (bp_image_cfg.optional_rpms | default({})).get(item.key)
+  tags: [B40]
+
+- name: Read the installed Redis version
+  ansible.builtin.command: redis-server --version
+  register: bp_image_thirdparty_redis_version
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+  tags: [B40]
+
+- name: Verify Redis is 7.2 or newer
+  ansible.builtin.assert:
+    that: >-
+      (bp_image_thirdparty_redis_version.stdout | regex_search('v=([0-9.]+)', '\1') | first)
+      is version(bp_image_thirdparty_redis_min_version, '>=')
+    fail_msg: >-
+      무엇이: 설치된 Redis가 {{ bp_image_thirdparty_redis_min_version }} 미만입니다.
+      왜: remi 스트림 이름({{ bp_image_thirdparty_redis_module }})이 이 저장소에서 다를 수 있습니다.
+      다음 할 일: 'dnf module list redis'로 스트림을 확인하고 bp_image_thirdparty_redis_module 변수를 고치세요.
+    quiet: true
+  when: not ansible_check_mode
+  tags: [B40]

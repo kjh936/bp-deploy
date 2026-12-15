@@ -4,7 +4,7 @@
 PY ?= python3
 ROLE ?=
 
-PY_SRC := bpdeploy manager tests
+PY_SRC := bpdeploy manager tests tools bin/bp-validate bin/bp-image-build bin/bp-image-seal
 YAML_SRC := ansible catalog examples tests/lint
 PY39_DEPS := --with pytest --with pyyaml --with jinja2 --with cryptography
 

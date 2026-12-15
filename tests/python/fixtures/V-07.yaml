@@ -1,0 +1,8 @@
+rule: V-07
+level: ERROR
+base: ha6-lab
+pass:
+  - {}
+fail:
+  - patch: {cluster.config_db.slave: bp-db1}
+  - patch: {cluster.config_db.slave: __delete__}

@@ -1,0 +1,46 @@
+---
+# B40 bp_image_thirdparty defaults. Repo URLs and package stream names are [추정]: the install guide gives
+# repo scripts, not fixed URLs. Override per repo with build.yaml `repo_overrides: {<name>: <baseurl>}`.
+bp_image_thirdparty_repo_dir: /etc/yum.repos.d
+bp_image_thirdparty_local_repo: /opt/bp-repo
+# [추정] baseurl and gpgkey of each third-party repository.
+bp_image_thirdparty_repos:
+  mariadb:
+    description: MariaDB 10.6
+    baseurl: "https://rpm.mariadb.org/10.6/rhel/$releasever/$basearch"
+    gpgkey: https://rpm.mariadb.org/RPM-GPG-KEY-MariaDB
+  mongodb:
+    description: MongoDB 7.0
+    baseurl: "https://repo.mongodb.org/yum/redhat/$releasever/mongodb-org/7.0/$basearch/"
+    gpgkey: https://pgp.mongodb.com/server-7.0.asc
+  nginx:
+    description: nginx mainline
+    baseurl: "https://nginx.org/packages/mainline/rhel/$releasever/$basearch/"
+    gpgkey: https://nginx.org/keys/nginx_signing.key
+  remi-modular:
+    description: Remi modular (Redis 7.2)
+    baseurl: "https://rpms.remirepo.net/enterprise/$releasever/modular/$basearch/"
+    gpgkey: https://rpms.remirepo.net/enterprise/RPM-GPG-KEY-remi
+bp_image_thirdparty_packages:
+  - java-11-openjdk
+  - java-11-openjdk-devel
+  - java-11-openjdk-headless
+  - MariaDB-server
+  - MariaDB-client
+  - MariaDB-backup
+  - mongodb-org
+  - nginx
+  - keepalived
+  - chrony
+  - iptables-services
+# [추정] remi stream name; confirm with `dnf module list redis` at build time (design).
+bp_image_thirdparty_redis_module: "redis:remi-7.2"
+bp_image_thirdparty_redis_repo: remi-modular
+bp_image_thirdparty_redis_min_version: "7.2"
+# Optional packages (build.yaml `packages`). A file in build.yaml `optional_rpms` wins over the repo name.
+# [추정] Elasticsearch 8.3.2 comes from a file; the other names assume the repos are configured.
+bp_image_thirdparty_optional_names:
+  elasticsearch: elasticsearch-8.3.2
+  influxdb: influxdb
+  ffmpeg: ffmpeg
+  monit: monit

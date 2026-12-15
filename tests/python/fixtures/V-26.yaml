@@ -1,0 +1,9 @@
+rule: V-26
+level: WARN
+call: resources
+pass:
+  - args: {size: db, actual: {vcpu: 4, memory_gb: 16, os_disk_gb: 50, data_disk_gb: 300}}
+  - args: {size: rtp, actual: {vcpu: 4, memory_gb: 16, os_disk_gb: 50, data_disk_gb: 0}}
+fail:
+  - args: {size: db, actual: {vcpu: 2, memory_gb: 16, os_disk_gb: 50, data_disk_gb: 300}}
+  - args: {size: db, actual: {vcpu: 4, memory_gb: 16, os_disk_gb: 50, data_disk_gb: 0}}

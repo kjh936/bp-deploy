@@ -1,0 +1,98 @@
+---
+# B20: OS base. Steps 1-3 of "골든 이미지 빌드 절차".
+- name: Check OS is Oracle Linux 9.6+ on x86_64 with RHCK
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == 'OracleLinux'
+      - ansible_facts.distribution_version is version(bp_image_os_min_release, '>=')
+      - ansible_facts.architecture == 'x86_64'
+    fail_msg: >-
+      무엇이: 이 VM은 Oracle Linux {{ bp_image_os_min_release }} 이상 x86_64가 아닙니다
+      ({{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}, {{ ansible_facts.architecture }}).
+      왜: BP 설치 가이드의 최소 요건입니다.
+      다음 할 일: 깨끗한 OL {{ bp_image_os_min_release }} 이상 VM에서 다시 실행하세요.
+    quiet: true
+  tags: [B20]
+
+- name: Keep downloaded packages when building the offline repository
+  ansible.builtin.lineinfile:
+    path: "{{ bp_image_os_dnf_conf }}"
+    regexp: '^keepcache='
+    line: keepcache=True
+    insertafter: '^\[main\]'
+  when: (bp_image_cfg.repo_mode | default('online')) == 'offline'
+  tags: [B20]
+
+- name: Update all packages
+  ansible.builtin.dnf:
+    name: "*"
+    state: latest  # noqa: package-latest
+    update_only: true
+  tags: [B20]
+
+- name: Install OS base packages
+  ansible.builtin.dnf:
+    name: "{{ bp_image_os_packages }}"
+    state: present
+  tags: [B20]
+
+- name: Disable SELinux in its config file
+  ansible.builtin.lineinfile:
+    path: "{{ bp_image_os_selinux_config }}"
+    regexp: '^SELINUX='
+    line: SELINUX=disabled
+  tags: [B20]
+
+- name: Gather service facts
+  ansible.builtin.service_facts:
+  tags: [B20]
+
+- name: Stop and mask firewalld
+  ansible.builtin.systemd_service:
+    name: firewalld.service
+    state: stopped
+    masked: true
+  when: "'firewalld.service' in ansible_facts.services"
+  tags: [B20]
+
+- name: Read the default kernel
+  ansible.builtin.command: grubby --default-kernel
+  register: bp_image_os_default_kernel
+  changed_when: false
+  check_mode: false
+  tags: [B20]
+
+- name: List installed RHCK kernels, newest first
+  ansible.builtin.command: rpm -q --last kernel  # noqa: command-instead-of-module
+  register: bp_image_os_rhck_list
+  changed_when: false
+  failed_when: bp_image_os_rhck_list.rc != 0 or bp_image_os_rhck_list.stdout_lines | length == 0
+  check_mode: false
+  tags: [B20]
+
+- name: Make the newest RHCK the default kernel
+  ansible.builtin.command: "grubby --set-default /boot/vmlinuz-{{ bp_image_os_rhck_version }}"
+  vars:
+    bp_image_os_rhck_version: "{{ (bp_image_os_rhck_list.stdout_lines[0].split()[0]) | regex_replace('^kernel-', '') }}"
+  when: bp_image_os_default_kernel.stdout | trim != '/boot/vmlinuz-' ~ bp_image_os_rhck_version
+  changed_when: true
+  tags: [B20]
+
+- name: Configure dracut to include the drivers of both hypervisors
+  ansible.builtin.copy:
+    dest: "{{ bp_image_os_dracut_conf }}"
+    content: |
+      # Managed by bp-image-build (B20). KVM and VMware boot from the same image.
+      add_drivers+=" {{ bp_image_os_dracut_drivers }} "
+    owner: root
+    group: root
+    mode: "0644"
+  tags: [B20]
+
+- name: Rebuild initramfs when drivers are missing
+  ansible.builtin.include_tasks: initramfs.yml
+  tags: [B20]
+
+- name: Decide whether a reboot is needed
+  ansible.builtin.include_tasks: reboot.yml
+  tags: [B20]
