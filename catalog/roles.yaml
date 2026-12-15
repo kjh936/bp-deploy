@@ -1,0 +1,212 @@
+---
+# Infrastructure role catalog. Source: docs/design.md "역할 정의" > "인프라 역할 카탈로그",
+# "방화벽 규칙 (iptables)", "자동 시작 해제 규칙", "디렉터리 구조와 산출물" (템플릿 → 대상 파일).
+#
+# source: where the role is assigned
+#   all_hosts            every host
+#   cluster.<path>       derived from the answer file `cluster` section (paired roles)
+#   hosts.roles          listed in hosts[].roles (unpaired roles only)
+#   site.vip+web         hosts in cluster.web when site.vip is set
+# paired: true means the role has master/slave or member positions (not allowed for --add-node, V-27).
+schema_version: 1
+
+roles:
+  base:
+    source: all_hosts
+    paired: false
+    services: [chronyd, iptables]
+    configs:
+      - /etc/hosts
+      - /etc/servicepattern/Configuration.cfg
+      - /etc/servicepattern/cfgserver.cfg
+      - /etc/servicepattern/webservers.cfg
+      - /etc/servicepattern/server.pem
+      - /etc/chrony.conf
+      - /etc/sysconfig/iptables
+    position_rules: none
+
+  config-db:
+    source: cluster.config_db
+    paired: true
+    positions: [master, slave]
+    services: [mariadb]
+    configs: [/etc/my.cnf.d/server.cnf]
+    data_path: /var/lib/mysql
+    position_rules: >-
+      unique server-id; read_only=1 on both (Config Server lifts it on the elected master);
+      replicate-ignore-table=sp_config.data_availability
+    wait_ports: [3306]
+
+  reporting-db:
+    source: cluster.reporting_db
+    paired: true
+    positions: [master, slave]
+    services: [mariadb]
+    configs: [/etc/my.cnf.d/server.cnf]
+    position_rules: master/slave, no automatic failover (manual switch)
+    data_path: /var/lib/mysql
+    wait_ports: [3306]
+
+  mongo:
+    source: cluster.mongo
+    paired: true
+    positions: [member, arbiter]
+    services: [mongod]
+    configs: [/etc/mongod.conf]
+    position_rules: >-
+      replSetName on members and arbiter; arbiter holds no data.
+      single mode is a one-member replica set rs0
+    data_path: /var/lib/mongo
+    wait_ports: [27017]
+
+  redis:
+    source: cluster.redis.master/replica
+    paired: true
+    positions: [master, replica]
+    services: [redis]
+    configs: [/etc/redis/redis.conf, /etc/redis/redis.acl]
+    position_rules: replica only gets "replicaof <master> 6379"
+    # Redis rewrites this file at runtime: template once (force: false), then CONFIG GET/SET.
+    managed_once: true
+    wait_ports: [6379]
+
+  sentinel:
+    source: cluster.redis.sentinels
+    paired: true
+    positions: [sentinel]
+    services: [redis-sentinel]
+    configs: [/etc/redis/sentinel.conf, /etc/redis/sentinel.acl]
+    position_rules: quorum is 2 in ha, 1 in single
+    quorum: {ha: 2, single: 1}
+    # Sentinel rewrites this file on failover: template once (force: false), then SENTINEL SET.
+    managed_once: true
+    wait_ports: [26379]
+
+  config-server:
+    source: cluster.config_servers
+    paired: true
+    positions: [ordered]
+    services: []
+    bp_autostart: [configserver]
+    configs: [/etc/servicepattern/Configuration.cfg]
+    position_rules: list order is written to Configuration.cfg; hosts not listed get configserver autostart disabled
+    wait_ports: [45000]
+
+  web:
+    source: cluster.web
+    paired: false
+    services: [nginx]
+    bp_autostart: [webportal, webagentdesktop, clientweb]
+    configs:
+      - /etc/nginx/conf.d/servicepattern.conf
+      - /etc/servicepattern/webservers.cfg
+    position_rules: hosts not listed get the 3 web server autostarts disabled
+    nginx_upstream_ports: [7080, 7082, 7084]
+
+  vrrp:
+    source: site.vip+web
+    paired: false
+    services: [keepalived]
+    configs: [/etc/keepalived/keepalived.conf]
+    position_rules: priority by cluster.web order
+    # TODO(BP 확인) [추정] priority values in web list order
+    priorities: [150, 100, 50]
+    # TODO(BP 확인) [추정] OVF wizard has no virtual_router_id field (OI-27)
+    default_virtual_router_id: 51
+
+  users-auth:
+    source: cluster.users_auth
+    paired: false
+    services: [users-auth]
+    configs:
+      - /usr/lib/servicepattern/conf/users-auth.cfg
+      - auth-private.pem
+      - auth-public.pem
+    position_rules: same keys on every server
+    port: 45390
+    wait_ports: [45390]
+
+  rtp:
+    source: hosts.roles
+    paired: false
+    services: []
+    configs: [/etc/security/limits.d/service_pattern_limits.conf]
+    position_rules: optional data disk; audio path bind-mounted from /data (F35)
+    data_path: /usr/lib/servicepattern/audio
+
+  screen:
+    source: hosts.roles
+    paired: false
+    services: []
+    configs: []
+    position_rules: optional data disk; screens path bind-mounted from /data (F35)
+    data_path: /usr/lib/servicepattern/screens
+
+  elastic:
+    source: hosts.roles
+    paired: false
+    optional: true
+    services: [elasticsearch]
+    configs: [/etc/elasticsearch/elasticsearch.yml]
+    position_rules: optional role (required for Full Text Search from 5.7.0)
+
+  elastic-sync:
+    source: hosts.roles
+    paired: false
+    optional: true
+    services: [elastic_sync]
+    configs: [/etc/servicepattern/cfgserver.cfg]
+    position_rules: recommended on a host without DB and Elasticsearch
+
+# Roles allowed in hosts[].roles (unpaired). Everything else comes from the cluster section.
+host_assignable_roles: [rtp, screen, elastic, elastic-sync]
+
+# BP services whose autostart is controlled by F75. Other BP services keep autostart (H&C decides).
+# TODO(BP 확인) exact systemd unit names (docs/open-items.md)
+bp_autostart_controlled: [configserver, webportal, webagentdesktop, clientweb]
+
+# Firewall (INPUT). Cluster-internal traffic is allowed as a whole; only external ports per role.
+firewall:
+  all_hosts:
+    - {from: cluster_cidr, proto: all}
+    - {proto: tcp, port: 22}
+  by_role:
+    web:
+      - {proto: tcp, port: 80}
+      - {proto: tcp, port: 443}
+    vrrp:
+      - {proto: vrrp}             # IP protocol 112
+    rtp:
+      - {proto: udp, port: rtp_port_range}
+    screen:
+      - {proto: tcp, port: 45170}
+      - {proto: tcp, port: 45230, when_component: Collector}
+  by_component:
+    Agent Server:
+      - {proto: tcp, port: 45025}
+    SIP Processor:
+      - {proto: udp, port: 5060}
+      - {proto: tcp, port: 5061}
+      - {proto: udp, port: 5080, when_option: sip_alt_port}
+  optional:
+    snmp_source:
+      - {proto: udp, port: 161, from: snmp_source}
+
+# RTP media range. Firewalls page: 40000-65535; Port Usage page: 40000-60000.
+# TODO(BP 확인) [추정] default is the wider range (docs/open-items.md)
+rtp_port_range: "40000:65535"
+
+# Open UDP 5080 on SIP Processor hosts only when the trunk uses it.
+sip_alt_port: false
+
+# F35 data disk: one data disk per VM mounted at data_mount; role paths are bind-mounted from
+# <data_mount>/<name>. hosts[].volumes[].path uses these names.
+data_mount: /data
+data_paths:
+  mysql: /var/lib/mysql
+  mongo: /var/lib/mongo
+  audio: /usr/lib/servicepattern/audio
+  screens: /usr/lib/servicepattern/screens
+
+# Port wait policy (design "재시도와 대기"): 2 s interval, 120 s max.
+port_wait: {delay: 2, timeout: 120}

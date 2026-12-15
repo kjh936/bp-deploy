@@ -1,0 +1,29 @@
+---
+# B20 bp_image_os defaults. [추정] items are marked; change them here, not in tasks.
+bp_image_os_min_release: "9.6"
+# Packages for both hypervisors: open-vm-tools (VMware, reads OVF properties) and
+# qemu-guest-agent (KVM) are both required (design "게스트 도구").
+bp_image_os_packages:
+  - chrony
+  - open-vm-tools
+  - qemu-guest-agent
+  - dracut-config-generic
+  - dnf-utils
+  - dnf-plugin-versionlock
+  - createrepo_c
+  - grubby
+  - rsync
+  - tar
+bp_image_os_selinux_config: /etc/selinux/config
+bp_image_os_dracut_conf: /etc/dracut.conf.d/90-bp.conf
+bp_image_os_dracut_drivers: "vmw_pvscsi vmxnet3 virtio_blk virtio_scsi virtio_net"
+# Module names that must appear in every initramfs (lsinitrd) so the image boots on KVM and VMware.
+bp_image_os_initramfs_markers: [vmw_pvscsi, vmxnet3, virtio_blk, virtio_scsi, virtio_net]
+bp_image_os_initramfs_dir: /boot
+# Drivers compiled into the kernel are listed here and need no initramfs copy.
+bp_image_os_modules_dir: /lib/modules
+# Reboot request marker. bin/bp-image-build reads it and exits with 7 (operator action, not an error).
+bp_image_os_state_dir: /var/lib/bp-deploy/image-build
+bp_image_os_reboot_marker: /var/lib/bp-deploy/image-build/reboot-required
+# Keep downloaded RPMs so repo_mode offline can build /opt/bp-repo in B60.
+bp_image_os_dnf_conf: /etc/dnf/dnf.conf

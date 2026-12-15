@@ -1,0 +1,7 @@
+rule: V-13
+level: ERROR
+base: ha6-lab
+pass:
+  - patch: {cluster.users_auth: __delete__}
+fail:
+  - patch: {cluster.users_auth: [bp-app2, bp-db1]}

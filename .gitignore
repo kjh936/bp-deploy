@@ -1,0 +1,21 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
+dist/
+build/
+*.egg-info/
+# never commit filled-in secrets or deploy artefacts
+secrets.input.yaml
+ansible-secrets.yml
+secrets.yaml
+secrets.yml
+!examples/secrets.input.example.yaml
+seeds/
+images/
+*.qcow2
+*.ova
+*.iso
+*.bpproj
+deploy-ledger.json

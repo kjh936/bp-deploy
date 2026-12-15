@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BP 배포 관리자</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header><h1>BP 배포 관리자</h1><span id="project-name"></span></header>
+  <div id="no-token" hidden>
+    <p>exe가 연 주소로 다시 접속하세요.</p>
+  </div>
+  <div id="layout" hidden>
+    <nav id="steps" aria-label="배포 단계"></nav>
+    <main>
+      <div id="message" role="status"></div>
+      <section id="screen"></section>
+      <footer id="nav-buttons"></footer>
+    </main>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

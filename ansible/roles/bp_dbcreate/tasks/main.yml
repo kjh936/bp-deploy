@@ -1,0 +1,4 @@
+---
+# F80 bp_dbcreate: tasks are implemented in stage 2 (ansible-firstboot).
+# Variables: docs/contracts/inventory.md
+[]

@@ -1,0 +1,58 @@
+---
+# BP component presets. Source: docs/design.md "BP 컴포넌트 프리셋 (catalog/presets.yaml)".
+# Used only for the H&C checklist (J70) and firewall calculation (by_component in roles.yaml).
+# Component names must match the Service Provider "Hosts & Components" names.
+schema_version: 1
+
+presets:
+  rtp:
+    guide: H1, H2
+    components: [RTP Processor]
+
+  sip-app:
+    guide: H3, H4
+    components:
+      - SIP Processor
+      - Scenario Engine
+      - DB Access Server
+      - SMS Server
+      - Activity Server
+      - CRM Server
+      - Dialer
+
+  web-app:
+    guide: H5, H6
+    components:
+      - Router
+      - Agent Server
+      - Stat Server
+      - Agent Web Server
+      - Portal Web Server
+      - Client Web Server
+      - Email Server
+
+  app:
+    guide: "[추정] lab and small sites"
+    # TODO(BP 확인) [추정] sip-app + web-app on one host
+    includes: [sip-app, web-app]
+    components: []
+
+  screen:
+    guide: H9
+    components: [Screen Recording Writer]
+
+  all:
+    guide: single mode default
+    includes: [rtp, sip-app, web-app, screen]
+    components:
+      - Aggregator
+      - Scheduler
+      - Provisioning Server
+      - Real-Time Data Provider
+
+# Components placed on one or two hosts only. Listed directly in hosts[].bp_components.
+single_placement_components:
+  - Aggregator
+  - Scheduler
+  - Provisioning Server
+  - Real-Time Data Provider

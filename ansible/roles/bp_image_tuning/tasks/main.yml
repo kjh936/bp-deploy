@@ -1,0 +1,79 @@
+---
+# B30: sysctl, limits, core dump path, fonts.
+- name: Create the core dump directory
+  ansible.builtin.file:
+    path: "{{ bp_image_tuning_core_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "1777"
+  tags: [B30]
+
+- name: Deploy kernel parameters
+  ansible.builtin.template:
+    src: 90-bp.conf.j2
+    dest: "{{ bp_image_tuning_sysctl_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Apply sysctl settings
+  tags: [B30]
+
+- name: Deploy limits for the BP service user
+  ansible.builtin.copy:
+    dest: "{{ bp_image_tuning_limits_file }}"
+    content: "{{ bp_image_tuning_limits | join('\n') }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  tags: [B30]
+
+- name: Install fonts from packages
+  ansible.builtin.dnf:
+    name: "{{ bp_image_tuning_font_packages }}"
+    state: present
+  register: bp_image_tuning_fonts_pkg
+  tags: [B30]
+
+- name: Install fonts from RPM files
+  ansible.builtin.dnf:
+    name: "{{ bp_image_cfg.font_rpms }}"
+    state: present
+    disable_gpg_check: true
+  when: bp_image_cfg.font_rpms | default([]) | length > 0
+  register: bp_image_tuning_fonts_rpm
+  tags: [B30]
+
+- name: Refresh the font cache
+  ansible.builtin.command: "fc-cache -f {{ bp_image_tuning_font_dir }}"
+  when: bp_image_tuning_fonts_pkg is changed or bp_image_tuning_fonts_rpm is changed
+  changed_when: true
+  tags: [B30]
+
+- name: Apply pending sysctl settings before verification
+  ansible.builtin.meta: flush_handlers
+  tags: [B30]
+
+- name: Read applied kernel parameters
+  ansible.builtin.command: "sysctl -n {{ item.key }}"
+  loop: "{{ bp_image_tuning_sysctl | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: bp_image_tuning_applied
+  changed_when: false
+  check_mode: false
+  tags: [B30]
+
+- name: Verify kernel parameters
+  ansible.builtin.assert:
+    that: item.stdout | trim | regex_replace('\s+', ' ') == item.item.value | string
+    fail_msg: >-
+      무엇이: {{ item.item.key }} 값이 {{ item.stdout | trim }}입니다 (기대값 {{ item.item.value }}).
+      왜: /etc/sysctl.d/90-bp.conf가 적용되지 않았습니다.
+      다음 할 일: 'sysctl --system' 출력에서 오류를 확인하세요.
+    quiet: true
+  loop: "{{ bp_image_tuning_applied.results }}"
+  loop_control:
+    label: "{{ item.item.key }}"
+  when: not ansible_check_mode
+  tags: [B30]

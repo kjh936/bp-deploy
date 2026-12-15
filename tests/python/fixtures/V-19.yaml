@@ -1,0 +1,10 @@
+rule: V-19
+level: ERROR
+base: ha6-lab
+pass:
+  - secrets: true
+fail:
+  - secrets: true
+    secrets_patch: {tls.server_pem: "__PEM_NOKEY__:cc.example.com"}
+  - secrets: true
+    secrets_patch: {tls.server_pem: "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----\n"}

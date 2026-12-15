@@ -1,0 +1,99 @@
+"""In-memory Hypervisor for tests. No network, no files."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from ..errors import ManagerError
+from .base import ConnectionInfo, CreatedResource, Hypervisor, HypervisorConfig, ProgressFn, VmSpec
+
+
+class FakeHypervisor(Hypervisor):
+    def __init__(self, config: HypervisorConfig, password: str | None = None, **overrides: Any) -> None:
+        self.config = config
+        self._password = password
+        self.fingerprint = overrides.get("fingerprint", "SHA256:fakefingerprint")
+        self.reachable = overrides.get("reachable", True)
+        self.cpu_avx = overrides.get("cpu_avx", True)
+        self.free_disk_gb = overrides.get("free_disk_gb", 1000.0)
+        self.free_memory_gb = overrides.get("free_memory_gb", 256.0)
+        self.images: dict[str, str] = {}  # target -> sha256
+        self.vms: dict[str, VmSpec] = {}
+        self.powered: set[str] = set()
+        self.deleted: list[tuple[str, str]] = []
+        self._counter = 0
+        self.credential_uses = 0  # calls that used the account (must stay 0 before trust)
+        self.probes = 0
+
+    def _need_reachable(self) -> None:
+        if not self.reachable:
+            raise ManagerError(
+                502,
+                "hypervisor_unreachable",
+                f"{self.config.address}:{self.config.port}에 연결하지 못했습니다.",
+                "주소와 방화벽을 확인하세요.",
+            )
+
+    def _kind(self) -> str:
+        return "ssh" if self.config.kind == "kvm" else "x509"
+
+    def probe_fingerprint(self) -> tuple[str, str]:
+        self._need_reachable()
+        self.probes += 1
+        return self.fingerprint, self._kind()
+
+    def info(self) -> ConnectionInfo:
+        self._need_reachable()
+        self.credential_uses += 1
+        return ConnectionInfo(
+            fingerprint=self.fingerprint,
+            fingerprint_kind=self._kind(),
+            version="fake-1.0",
+            free_disk_gb=self.free_disk_gb,
+            free_memory_gb=self.free_memory_gb,
+            standalone_esxi=self.config.kind == "esxi",
+            cpu_avx=self.cpu_avx,
+        )
+
+    def inventory(self) -> dict[str, Any]:
+        self._need_reachable()
+        self.credential_uses += 1
+        return {
+            "hosts": [self.config.address],
+            "clusters": [],
+            "datastores": [{"name": "datastore1", "free_gb": self.free_disk_gb}],
+            "networks": ["br0"],
+            "pools": ["default"],
+        }
+
+    def has_image(self, target: str, sha256: str) -> bool:
+        return self.images.get(target) == sha256
+
+    def upload_image(self, local_path: str, target: str, sha256: str, progress: ProgressFn) -> CreatedResource:
+        self._need_reachable()
+        progress(100, "upload")
+        self.images[target] = sha256
+        return CreatedResource("image", f"img-{sha256[:8]}", f"img-{sha256[:8]}", target)
+
+    def create_vm(self, spec: VmSpec, on_created: Callable[[CreatedResource], None]) -> str:
+        self._need_reachable()
+        self._counter += 1
+        ref = f"fake-vm-{self._counter}"
+        on_created(CreatedResource("disk", f"{spec.hostname}-os", f"{ref}-os", "pool:default"))
+        on_created(CreatedResource("vm", spec.hostname, ref, "pool:default"))
+        self.vms[ref] = spec
+        return ref
+
+    def power_on(self, ref: str) -> None:
+        self.powered.add(ref)
+
+    def vm_stage(self, ref: str) -> str:
+        return "firstboot" if ref in self.powered else "pending"
+
+    def vm_address(self, ref: str) -> str | None:
+        return None
+
+    def delete_resource(self, kind: str, ref: str) -> None:
+        self.deleted.append((kind, ref))
+        self.vms.pop(ref, None)

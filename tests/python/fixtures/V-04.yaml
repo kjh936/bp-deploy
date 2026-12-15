@@ -1,0 +1,9 @@
+rule: V-04
+level: ERROR
+base: ha6-lab
+pass:
+  - {}
+fail:
+  - patch: {"hosts[1].ip": 10.0.6.21}
+  - patch: {"hosts[0].ip": 10.9.9.9}
+  - patch: {"hosts[0].gateway": 10.0.7.1}

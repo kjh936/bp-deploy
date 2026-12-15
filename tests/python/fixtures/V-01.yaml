@@ -1,0 +1,9 @@
+rule: V-01
+level: ERROR
+base: ha6-lab
+pass:
+  - {}
+fail:
+  - patch: {schema_version: 2}
+  - patch: {site.timezone: "Not/AZone", site.ntp_servers: []}
+  - patch: {"hosts[0].roles": [config-db]}

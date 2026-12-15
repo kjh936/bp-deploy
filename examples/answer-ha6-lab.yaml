@@ -1,0 +1,74 @@
+---
+# HA minimal lab, 6 hosts (app/DB 4 + dedicated RTP 2). Topology ha6-lab.
+# Source: docs/design.md "예시: 이중화 최소 랩 (6대: 앱·DB 4대 + RTP 전용 2대)".
+# Pair relations live only in `cluster`; `hosts` carries network data and unpaired roles.
+schema_version: 1
+site:
+  name: acme-seoul
+  mode: ha                      # single | ha
+  bp_version: "5.x.y"           # must match servicepattern-core in the image (V-21)
+  timezone: UTC
+  domain: bp.local              # optional, used to build FQDNs
+  ntp_servers: [10.0.6.1]
+  dns_servers: [10.0.6.2]
+  cluster_cidr: 10.0.6.0/24     # cluster-internal range (iptables)
+  interface: auto               # auto = first ethernet device
+  public_hostname: cc.example.com
+  vip:                          # optional, recommended with 2+ web hosts
+    address: 10.0.6.100
+    virtual_router_id: 51
+
+cluster:
+  controller: bp-db1
+  config_servers: [bp-app1, bp-app2, bp-db1]    # odd count; first = first cfgserver host
+  config_db: {master: bp-db1, slave: bp-db2}
+  reporting_db: {master: bp-db1, slave: bp-db2}
+  mongo:
+    replset: rs0
+    members: [bp-db2, bp-db1]   # first member runs rs.initiate()
+    arbiter: bp-app1
+  redis:
+    master_name: mymaster
+    master: bp-db1
+    replica: bp-db2
+    sentinels: [bp-db1, bp-db2, bp-app1]
+  users_auth: [bp-app1, bp-app2, bp-db1]
+  web: [bp-app1, bp-app2]
+
+hosts:
+  - name: bp-app1
+    ip: 10.0.6.21
+    prefix: 24
+    gateway: 10.0.6.1
+    roles: []
+    bp_components: preset:app
+  - name: bp-app2
+    ip: 10.0.6.22
+    prefix: 24
+    gateway: 10.0.6.1
+    roles: []
+    bp_components: preset:app
+  - name: bp-db1
+    ip: 10.0.6.11
+    prefix: 24
+    gateway: 10.0.6.1
+    roles: []
+    bp_components: [Aggregator]
+  - name: bp-db2
+    ip: 10.0.6.12
+    prefix: 24
+    gateway: 10.0.6.1
+    roles: []
+    bp_components: [Scheduler]
+  - name: bp-rtp1
+    ip: 10.0.6.31
+    prefix: 24
+    gateway: 10.0.6.1
+    roles: [rtp]
+    bp_components: preset:rtp
+  - name: bp-rtp2
+    ip: 10.0.6.32
+    prefix: 24
+    gateway: 10.0.6.1
+    roles: [rtp]
+    bp_components: preset:rtp

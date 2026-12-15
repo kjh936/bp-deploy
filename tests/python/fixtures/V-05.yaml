@@ -1,0 +1,7 @@
+rule: V-05
+level: ERROR
+base: ha6-lab
+pass:
+  - node_name: bp-db1
+fail:
+  - node_name: bp-zzz

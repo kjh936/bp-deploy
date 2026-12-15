@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Environment
+     xmlns="http://schemas.dmtf.org/ovf/environment/1"
+     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+     xmlns:oe="http://schemas.dmtf.org/ovf/environment/1"
+     xmlns:ve="http://www.vmware.com/schema/ovfenv"
+     oe:id=""
+     ve:vCenterId="vm-4242">
+   <PlatformSection>
+      <Kind>VMware ESXi</Kind>
+      <Version>7.0.3</Version>
+      <Vendor>VMware, Inc.</Vendor>
+      <Locale>en</Locale>
+   </PlatformSection>
+   <PropertySection>
+         <Property oe:key="bp.hostname" oe:value="bp-db1"/>
+         <Property oe:key="bp.ip" oe:value="10.0.6.11"/>
+         <Property oe:key="bp.prefix" oe:value="24"/>
+         <Property oe:key="bp.gateway" oe:value="10.0.6.1"/>
+         <Property oe:key="bp.dns" oe:value="10.0.6.2"/>
+         <Property oe:key="bp.search_domain" oe:value="bp.local"/>
+         <Property oe:key="bp.ntp" oe:value="10.0.6.1, 10.0.6.3"/>
+         <Property oe:key="bp.timezone" oe:value="UTC"/>
+         <Property oe:key="bp.cluster_cidr" oe:value="10.0.6.0/24"/>
+         <Property oe:key="bp.public_hostname" oe:value="cc.example.com"/>
+         <Property oe:key="bp.vip" oe:value="10.0.6.100"/>
+         <Property oe:key="bp.bp_version" oe:value="5.x.y"/>
+         <Property oe:key="bp.site_name" oe:value="acme-seoul"/>
+         <Property oe:key="bp.option.ha6-lab.db1" oe:value="1"/>
+         <Property oe:key="bp.site_passphrase" oe:value="correct horse battery staple"/>
+         <Property oe:key="bp.site_passphrase_confirm" oe:value="correct horse battery staple"/>
+         <Property oe:key="bp.opt.mongo_auth" oe:value="False"/>
+         <Property oe:key="bp.opt.monit" oe:value="True"/>
+         <Property oe:key="bp.opt.snmp_source" oe:value=""/>
+         <Property oe:key="bp.slot.app1.hostname" oe:value="bp-app1"/>
+         <Property oe:key="bp.slot.app1.ip" oe:value="10.0.6.21"/>
+         <Property oe:key="bp.slot.app2.hostname" oe:value="bp-app2"/>
+         <Property oe:key="bp.slot.app2.ip" oe:value="10.0.6.22"/>
+         <Property oe:key="bp.slot.db1.hostname" oe:value="bp-db1"/>
+         <Property oe:key="bp.slot.db1.ip" oe:value="10.0.6.11"/>
+         <Property oe:key="bp.slot.db2.hostname" oe:value="bp-db2"/>
+         <Property oe:key="bp.slot.db2.ip" oe:value="10.0.6.12"/>
+         <Property oe:key="bp.slot.rtp1.hostname" oe:value="bp-rtp1"/>
+         <Property oe:key="bp.slot.rtp1.ip" oe:value="10.0.6.31"/>
+         <Property oe:key="bp.slot.rtp2.hostname" oe:value="bp-rtp2"/>
+         <Property oe:key="bp.slot.rtp2.ip" oe:value="10.0.6.32"/>
+   </PropertySection>
+   <ve:EthernetAdapterSection>
+      <ve:Adapter ve:mac="00:50:56:aa:bb:cc" ve:network="Management" ve:unitNumber="7"/>
+   </ve:EthernetAdapterSection>
+</Environment>

@@ -1,0 +1,18 @@
+---
+# B60 bp_image_pin defaults. [추정] lock list (design: MariaDB, Mongo, Redis, Java).
+bp_image_pin_versionlock_packages:
+  - MariaDB-server
+  - MariaDB-client
+  - MariaDB-backup
+  - mongodb-org
+  - mongodb-org-server
+  - mongodb-org-shell
+  - mongodb-org-mongos
+  - mongodb-org-tools
+  - java-11-openjdk
+  - java-11-openjdk-devel
+  - java-11-openjdk-headless
+  - redis
+bp_image_pin_local_repo: /opt/bp-repo
+bp_image_pin_local_repo_file: /etc/yum.repos.d/bp-local.repo
+bp_image_pin_dnf_cache: /var/cache/dnf

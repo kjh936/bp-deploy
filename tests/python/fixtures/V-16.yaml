@@ -1,0 +1,8 @@
+rule: V-16
+level: WARN
+base: ha6-lab
+pass:
+  - {}
+fail:
+  - patch: {site.vip: __delete__}
+  - patch: {cluster.web: [bp-app1]}

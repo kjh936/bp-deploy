@@ -1,0 +1,9 @@
+rule: V-25
+level: ERROR
+call: node_identity
+base: ha6-lab
+pass:
+  - args: {node: {hostname: bp-db1, ip: 10.0.6.11}}
+fail:
+  - args: {node: {hostname: bp-db1, ip: 10.0.6.99}}
+  - args: {node: {hostname: bp-nope, ip: 10.0.6.11}}

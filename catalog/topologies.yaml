@@ -1,0 +1,320 @@
+---
+# Topologies and slots for the deployment wizard. Source: docs/design.md
+#   "배포 옵션 = 토폴로지 + 슬롯", "개발기 1대 올인원", "프리셋 ha16-max".
+#
+# One OVF DeploymentOption is generated per slot (packaging/bp.ovf.j2 renders from this file;
+# do not duplicate the list by hand). Option id = "<topology>-<slot>", e.g. "ha6-lab-db1".
+#
+# Pair relations live ONLY in each topology's `cluster` block (same shape as the answer file
+# `cluster` section, but values are slot names). Slots carry only unpaired roles, BP components
+# and size. Same rule as the answer file: hosts = staff list, cluster = org chart.
+#
+# Slot fields:
+#   size           key of `sizes` below (vCPU, memory, disks)
+#   roles          unpaired infra roles only (catalog/roles.yaml host_assignable_roles)
+#   bp_presets     preset names from catalog/presets.yaml
+#   bp_components  extra single components (catalog/presets.yaml single_placement_components etc.)
+#   label          short Korean text for the OVF option description and manager screen
+schema_version: 1
+
+# Sizes. Source: design "슬롯 종류" table and "개발기 사양 배포 옵션" table.
+# disk_gb.os is the image disk (50 GB). data is a second disk added at deploy time (F35 mounts it).
+sizes:
+  single:
+    vcpu: 4
+    memory_gb: 8
+    disk_gb: {os: 50, data: 0}
+    note: "[추정] vCPU conversion of demo spec (Core i5, 8GB)"
+  aio-full:
+    vcpu: 4
+    memory_gb: 16
+    disk_gb: {os: 50, data: 100}
+    note: "[추정] dev host with Elasticsearch and InfluxDB"
+  app:
+    vcpu: 4
+    memory_gb: 16
+    disk_gb: {os: 50, data: 0}
+  db:
+    vcpu: 4
+    memory_gb: 16
+    disk_gb: {os: 50, data: 300}
+  rtp:
+    vcpu: 4
+    memory_gb: 16
+    disk_gb: {os: 50, data: 2048}
+    data_optional: true
+    note: bulk recording RTP 2TB (optional). Bare metal strongly recommended.
+  screen:
+    vcpu: 4
+    memory_gb: 16
+    disk_gb: {os: 50, data: 6144}
+  elastic:
+    vcpu: 4
+    memory_gb: 16
+    # TODO(BP 확인) [추정] guide says 200GB total; modelled as a 200GB data disk
+    disk_gb: {os: 50, data: 200}
+
+topologies:
+  single:
+    mode: single
+    label: 1대 올인원 (데모·교육·개발)
+    wizard_slot_fields: false        # category 3 (cluster members) is hidden
+    slots:
+      aio:
+        size: single
+        roles: []
+        bp_presets: [all]
+        bp_components: []
+        label: 모든 역할, 복제 없음
+      aio-full:
+        size: aio-full
+        roles: [elastic, elastic-sync]
+        bp_presets: [all]
+        bp_components: []
+        # TODO(BP 확인) [추정] dev only; InfluxDB backup port 8088 must stay off (Config Server conflict)
+        options: {influxdb: true}
+        label: 모든 역할 + Elasticsearch·Elastic Sync·InfluxDB (개발)
+    # single mode has no cluster section: every role goes to the one host, no replication
+    # (MariaDB alone, Mongo one-member replica set rs0, Redis master + 1 Sentinel, quorum 1).
+    cluster: null
+
+  ha6-lab:
+    mode: ha
+    label: 이중화 랩 6대 (앱·DB 4대 + RTP 전용 2대)
+    wizard_slot_fields: true
+    slots:
+      app1:
+        size: app
+        roles: []
+        bp_presets: [app]
+        bp_components: []
+        label: Config Server, Users Auth, Web, VRRP, Mongo arbiter, Sentinel
+      app2:
+        size: app
+        roles: []
+        bp_presets: [app]
+        bp_components: []
+        label: Config Server, Users Auth, Web, VRRP
+      db1:
+        size: db
+        roles: []
+        bp_presets: []
+        bp_components: [Aggregator]
+        label: Config DB master, Reporting DB master, Mongo, Redis master, Sentinel, Config Server, Users Auth
+      db2:
+        size: db
+        roles: []
+        bp_presets: []
+        bp_components: [Scheduler]
+        label: Config DB slave, Reporting DB slave, Mongo (rs.initiate), Redis replica, Sentinel
+      rtp1:
+        size: rtp
+        roles: [rtp]
+        bp_presets: [rtp]
+        bp_components: []
+        label: RTP 전용
+      rtp2:
+        size: rtp
+        roles: [rtp]
+        bp_presets: [rtp]
+        bp_components: []
+        label: RTP 전용
+    cluster:
+      controller: db1
+      config_servers: [app1, app2, db1]
+      config_db: {master: db1, slave: db2}
+      reporting_db: {master: db1, slave: db2}
+      mongo:
+        replset: rs0
+        members: [db2, db1]           # first member runs rs.initiate()
+        arbiter: app1
+      redis:
+        master_name: mymaster
+        master: db1
+        replica: db2
+        sentinels: [db1, db2, app1]
+      users_auth: [app1, app2, db1]
+      web: [app1, app2]
+
+  ha10-min:
+    mode: ha
+    label: 최소 운영 구성 10대 (가이드 H1~H10)
+    wizard_slot_fields: true
+    slots:
+      h1:
+        size: rtp
+        roles: [rtp]
+        bp_presets: [rtp]
+        bp_components: []
+        label: RTP
+      h2:
+        size: rtp
+        roles: [rtp]
+        bp_presets: [rtp]
+        bp_components: []
+        label: RTP
+      h3:
+        size: db
+        roles: []
+        bp_presets: [sip-app]
+        bp_components: [Real-Time Data Provider]
+        label: SIP 앱, Config DB master, Dialer, Real-Time Data Provider
+      h4:
+        size: db
+        roles: []
+        bp_presets: [sip-app]
+        bp_components: [Aggregator]
+        label: SIP 앱, Config DB slave, Config Server, Users Auth, Aggregator
+      h5:
+        size: app
+        roles: []
+        bp_presets: [web-app]
+        bp_components: [Scheduler]
+        label: 웹 앱, Web, VRRP, Config Server, Users Auth, Scheduler
+      h6:
+        size: app
+        roles: []
+        bp_presets: [web-app]
+        bp_components: [Provisioning Server]
+        label: 웹 앱, Web, VRRP, Config Server, Users Auth, Provisioning Server, Mongo arbiter, Sentinel
+      h7:
+        size: db
+        roles: []
+        bp_presets: []
+        bp_components: []
+        label: Reporting DB master, Mongo, Redis master, Sentinel
+      h8:
+        size: db
+        roles: []
+        bp_presets: []
+        bp_components: []
+        label: Reporting DB slave, Mongo (rs.initiate), Redis replica, Sentinel
+      h9:
+        size: screen
+        roles: [screen]
+        bp_presets: [screen]
+        bp_components: []
+        label: 화면 녹화
+      h10:
+        size: elastic
+        roles: [elastic, elastic-sync]
+        bp_presets: []
+        bp_components: []
+        label: Elasticsearch, Elastic Sync
+    cluster:
+      controller: h3                  # default: config_db.master
+      # TODO(BP 확인) [추정] order; design does not say which is the first cfgserver host
+      config_servers: [h4, h5, h6]
+      config_db: {master: h3, slave: h4}
+      reporting_db: {master: h7, slave: h8}
+      mongo:
+        replset: rs0
+        members: [h8, h7]
+        arbiter: h6
+      redis:
+        master_name: mymaster
+        master: h7
+        replica: h8
+        sentinels: [h6, h7, h8]
+      users_auth: [h4, h5, h6]
+      web: [h5, h6]
+
+  ha16-max:
+    mode: ha
+    label: 단일 클러스터 최대 16대 (가이드 솔루션 확장)
+    # Category 3 is shown only for topologies with 10 slots or fewer (design "대규모 배포의 입력 방식").
+    wizard_slot_fields: false
+    slots:
+      h1: {size: rtp, roles: [rtp], bp_presets: [rtp], bp_components: [], label: RTP}
+      h2: {size: rtp, roles: [rtp], bp_presets: [rtp], bp_components: [], label: RTP}
+      h3: {size: rtp, roles: [rtp], bp_presets: [rtp], bp_components: [], label: RTP}
+      h4: {size: rtp, roles: [rtp], bp_presets: [rtp], bp_components: [], label: RTP}
+      h5: {size: rtp, roles: [rtp], bp_presets: [rtp], bp_components: [], label: RTP}
+      h6: {size: rtp, roles: [rtp], bp_presets: [rtp], bp_components: [], label: RTP}
+      h7:
+        size: app
+        roles: []
+        bp_presets: []
+        bp_components: [SIP Processor, Scenario Engine]
+        label: SIP, Scenario Engine, Config Server, Users Auth
+      h8:
+        size: app
+        roles: []
+        bp_presets: []
+        bp_components: [SIP Processor, Scenario Engine, Agent Server]
+        label: SIP, Scenario Engine, Agent Server
+      h9:
+        size: app
+        roles: []
+        bp_presets: []
+        bp_components: [Router, Agent Server]
+        label: Router, Agent Server, Config Server, Users Auth
+      h10:
+        size: app
+        roles: []
+        bp_presets: []
+        bp_components: [Scenario Engine, Router, Agent Server]
+        label: Scenario Engine, Router, Agent Server, Config Server, Users Auth
+      h11:
+        size: app
+        roles: []
+        bp_presets: []
+        bp_components: [Stat Server, Agent Web Server, Portal Web Server, Client Web Server]
+        label: Stat, 웹 서버 3종, Web, VRRP
+      h12:
+        size: app
+        roles: []
+        bp_presets: []
+        bp_components: [Stat Server, Agent Web Server, Portal Web Server, Client Web Server]
+        label: Stat, 웹 서버 3종, Web, VRRP
+      h13:
+        size: db
+        roles: []
+        bp_presets: []
+        bp_components: [Router, Aggregator, Scheduler]
+        label: Config DB master, Router, Aggregator, Scheduler
+      h14:
+        size: db
+        roles: []
+        bp_presets: []
+        bp_components: [Router, Scheduler]
+        label: Config DB slave, Router, Scheduler, Mongo arbiter, Sentinel
+      h15:
+        size: db
+        roles: []
+        bp_presets: []
+        bp_components: []
+        label: Reporting DB master, Mongo, Redis master, Sentinel
+      h16:
+        size: db
+        roles: []
+        bp_presets: []
+        bp_components: []
+        label: Reporting DB slave, Mongo (rs.initiate), Redis replica, Sentinel
+    cluster:
+      controller: h13
+      config_servers: [h7, h9, h10]
+      config_db: {master: h13, slave: h14}
+      reporting_db: {master: h15, slave: h16}
+      mongo:
+        replset: rs0
+        # TODO(BP 확인) [추정] rs.initiate target; same convention as ha6-lab/ha10-min (slave side first)
+        members: [h16, h15]
+        arbiter: h14
+      redis:
+        # TODO(BP 확인) [추정] guide has no 16-host Redis example; placed with Mongo (H14~H16)
+        master_name: mymaster
+        master: h15
+        replica: h16
+        sentinels: [h14, h15, h16]
+      users_auth: [h7, h9, h10]
+      # [추정] web role on the hosts running Agent Web, Portal and Client Web servers
+      web: [h11, h12]
+
+  custom:
+    mode: any
+    label: 사용자 정의 (응답 파일의 hosts[]가 정함)
+    wizard_slot_fields: false
+    requires_seed_iso: true
+    slots: {}
+    cluster: null

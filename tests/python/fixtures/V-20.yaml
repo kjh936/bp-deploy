@@ -1,0 +1,8 @@
+rule: V-20
+level: WARN
+base: ha6-lab
+pass:
+  - secrets: true
+fail:
+  - secrets: true
+    secrets_patch: {tls.server_pem: "__PEM__:other.example.org"}

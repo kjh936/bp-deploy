@@ -1,0 +1,7 @@
+# Managed by bp-image-build (B40). Source: install guide third-party repositories.
+[{{ item.key }}]
+name={{ item.value.description }}
+baseurl={{ (bp_image_cfg.repo_overrides | default({})).get(item.key, item.value.baseurl) }}
+enabled={{ 0 if bp_image_thirdparty_local_ready | bool else 1 }}
+gpgcheck=1
+gpgkey={{ item.value.gpgkey }}

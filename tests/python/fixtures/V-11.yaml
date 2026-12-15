@@ -1,0 +1,8 @@
+rule: V-11
+level: ERROR
+base: ha6-lab
+pass:
+  - {}
+fail:
+  - patch: {cluster.redis.replica: bp-db1}
+  - patch: {cluster.redis.sentinels: [bp-db1, bp-db1, bp-app1]}

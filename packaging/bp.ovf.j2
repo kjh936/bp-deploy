@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8"?>
+{# Rendered by tools/render_ovf.py from catalog/topologies.yaml. Do not list slots by hand here. #}
+<Envelope xmlns="http://schemas.dmtf.org/ovf/envelope/1"
+          xmlns:ovf="http://schemas.dmtf.org/ovf/envelope/1"
+          xmlns:rasd="http://schemas.dmtf.org/wbem/wscim/1/cim-schema/2/CIM_ResourceAllocationSettingData"
+          xmlns:vssd="http://schemas.dmtf.org/wbem/wscim/1/cim-schema/2/CIM_VirtualSystemSettingData"
+          xmlns:vmw="http://www.vmware.com/schema/ovf"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <References>
+    <File ovf:id="file1" ovf:href="{{ disk_file }}"{% if disk_size %} ovf:size="{{ disk_size }}"{% endif %}/>
+  </References>
+  <DiskSection>
+    <Info>Virtual disk information</Info>
+    <Disk ovf:diskId="vmdisk1" ovf:fileRef="file1" ovf:capacity="{{ disk_gb }}" ovf:capacityAllocationUnits="byte * 2^30" ovf:format="http://www.vmware.com/interfaces/specifications/vmdk.html#streamOptimized"/>
+  </DiskSection>
+  <NetworkSection>
+    <Info>The list of logical networks</Info>
+    <Network ovf:name="Management">
+      <Description>Management network (required)</Description>
+    </Network>
+  </NetworkSection>
+  <DeploymentOptionSection>
+    <Info>배포 옵션 = 토폴로지 / 슬롯</Info>
+{% for opt in options %}
+    <Configuration ovf:id="{{ opt.id }}"{% if opt.id == default_option.id %} ovf:default="true"{% endif %}>
+      <Label>{{ opt.label }}</Label>
+      <Description>{{ opt.description }}</Description>
+    </Configuration>
+{% endfor %}
+  </DeploymentOptionSection>
+  <VirtualSystem ovf:id="{{ image_name }}">
+    <Info>Bright Pattern golden image</Info>
+    <Name>{{ image_name }}</Name>
+    <OperatingSystemSection ovf:id="36" vmw:osType="{{ vmw_os_type }}">
+      <Info>Oracle Linux 9 (RHCK)</Info>
+      <Description>Oracle Linux {{ os_release }}</Description>
+    </OperatingSystemSection>
+    <ProductSection ovf:required="false">
+      <Info>BP 배포 입력값 (템플릿 사용자 지정)</Info>
+      <Product>Bright Pattern</Product>
+      <Version>{{ bp_version }}</Version>
+      <FullVersion>{{ image_name }}</FullVersion>
+{% for cat in categories %}
+      <Category>{{ cat.name }}</Category>
+{% for p in cat.properties %}
+      <Property ovf:key="{{ p.key }}" ovf:type="{{ p.type }}" ovf:userConfigurable="{{ 'true' if p.configurable else 'false' }}" ovf:value="{{ p.value }}"{% if p.password %} ovf:password="true"{% endif %}{% if p.qualifiers %} ovf:qualifiers="{{ p.qualifiers }}"{% endif %}{% if p.configuration %} ovf:configuration="{{ p.configuration }}"{% endif %}>
+        <Label>{{ p.label }}</Label>
+        <Description>{{ p.description }}</Description>
+      </Property>
+{% endfor %}
+{% endfor %}
+    </ProductSection>
+    <VirtualHardwareSection ovf:transport="com.vmware.guestInfo">
+      <Info>Virtual hardware requirements</Info>
+      <System>
+        <vssd:ElementName>Virtual Hardware Family</vssd:ElementName>
+        <vssd:InstanceID>0</vssd:InstanceID>
+        <vssd:VirtualSystemIdentifier>{{ image_name }}</vssd:VirtualSystemIdentifier>
+        <vssd:VirtualSystemType>vmx-13</vssd:VirtualSystemType>
+      </System>
+      <Item>
+        <rasd:AllocationUnits>hertz * 10^6</rasd:AllocationUnits>
+        <rasd:Description>Number of Virtual CPUs</rasd:Description>
+        <rasd:ElementName>{{ default_option.vcpu }} virtual CPU(s)</rasd:ElementName>
+        <rasd:InstanceID>1</rasd:InstanceID>
+        <rasd:ResourceType>3</rasd:ResourceType>
+        <rasd:VirtualQuantity>{{ default_option.vcpu }}</rasd:VirtualQuantity>
+      </Item>
+      <Item>
+        <rasd:AllocationUnits>byte * 2^20</rasd:AllocationUnits>
+        <rasd:Description>Memory Size</rasd:Description>
+        <rasd:ElementName>{{ default_option.memory_mb }}MB of memory</rasd:ElementName>
+        <rasd:InstanceID>2</rasd:InstanceID>
+        <rasd:ResourceType>4</rasd:ResourceType>
+        <rasd:VirtualQuantity>{{ default_option.memory_mb }}</rasd:VirtualQuantity>
+      </Item>
+{% for opt in options %}
+      <Item ovf:configuration="{{ opt.id }}">
+        <rasd:AllocationUnits>hertz * 10^6</rasd:AllocationUnits>
+        <rasd:Description>Number of Virtual CPUs</rasd:Description>
+        <rasd:ElementName>{{ opt.vcpu }} virtual CPU(s)</rasd:ElementName>
+        <rasd:InstanceID>1</rasd:InstanceID>
+        <rasd:ResourceType>3</rasd:ResourceType>
+        <rasd:VirtualQuantity>{{ opt.vcpu }}</rasd:VirtualQuantity>
+      </Item>
+      <Item ovf:configuration="{{ opt.id }}">
+        <rasd:AllocationUnits>byte * 2^20</rasd:AllocationUnits>
+        <rasd:Description>Memory Size</rasd:Description>
+        <rasd:ElementName>{{ opt.memory_mb }}MB of memory</rasd:ElementName>
+        <rasd:InstanceID>2</rasd:InstanceID>
+        <rasd:ResourceType>4</rasd:ResourceType>
+        <rasd:VirtualQuantity>{{ opt.memory_mb }}</rasd:VirtualQuantity>
+      </Item>
+{% endfor %}
+      <Item>
+        <rasd:Address>0</rasd:Address>
+        <rasd:Description>SCSI Controller</rasd:Description>
+        <rasd:ElementName>SCSI Controller 0</rasd:ElementName>
+        <rasd:InstanceID>3</rasd:InstanceID>
+        <rasd:ResourceSubType>VirtualSCSI</rasd:ResourceSubType>
+        <rasd:ResourceType>6</rasd:ResourceType>
+      </Item>
+      <Item>
+        <rasd:AddressOnParent>0</rasd:AddressOnParent>
+        <rasd:ElementName>Hard Disk 1</rasd:ElementName>
+        <rasd:HostResource>ovf:/disk/vmdisk1</rasd:HostResource>
+        <rasd:InstanceID>4</rasd:InstanceID>
+        <rasd:Parent>3</rasd:Parent>
+        <rasd:ResourceType>17</rasd:ResourceType>
+      </Item>
+      <Item>
+        <rasd:AddressOnParent>7</rasd:AddressOnParent>
+        <rasd:AutomaticAllocation>true</rasd:AutomaticAllocation>
+        <rasd:Connection>Management</rasd:Connection>
+        <rasd:Description>VmxNet3 ethernet adapter on Management</rasd:Description>
+        <rasd:ElementName>Network adapter 1</rasd:ElementName>
+        <rasd:InstanceID>5</rasd:InstanceID>
+        <rasd:ResourceSubType>VmxNet3</rasd:ResourceSubType>
+        <rasd:ResourceType>10</rasd:ResourceType>
+      </Item>
+    </VirtualHardwareSection>
+  </VirtualSystem>
+</Envelope>
