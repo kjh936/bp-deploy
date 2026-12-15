@@ -405,3 +405,28 @@ def test_catalog_derived_defaults() -> None:
         assert "data_paths.mysql" in text, name
     assert "dirname" in (roles / "bp_join_users_auth" / "defaults" / "main.yml").read_text(encoding="utf-8")
     assert "27017" not in (roles / "bp_join_post_verify" / "tasks" / "main.yml").read_text(encoding="utf-8")
+
+
+def test_j90_keeps_the_history_written_by_record_release(env: Env) -> None:
+    """record-release (bpdeploy) and J90 share one plain JSON file (state.md section 4): J90 appends, never rewrites."""
+    inv = single_inventory(env, **j70_extra(env))
+    path = env.base / "cluster-release.json"
+    old = {
+        "schema_version": 1,
+        "cluster_name": "default",
+        "site_name": "acme-seoul",
+        "bp_version": "5.0.0",
+        "image_name": "bp-5.0.0-ol9.6-b01",
+        "image_build": "b01",
+        "os_release": "9.6",
+        "recorded_at": "2026-01-01T00:00:00+09:00",
+        "recorded_by": "record-release",
+        "history": [{"bp_version": "5.0.0", "image_name": "x", "recorded_at": "t", "recorded_by": "record-release"}],
+    }
+    path.write_text(json.dumps(old), encoding="utf-8")
+    proc = env.run_cluster_join(inv, "--tags", "J90")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    new = json.loads(path.read_text(encoding="utf-8"))
+    assert new["bp_version"] == "5.1.0"
+    assert new["recorded_by"] == "cluster-join"
+    assert [h["recorded_by"] for h in new["history"]] == ["record-release", "cluster-join"]
