@@ -8,3 +8,7 @@ bp_join_hc_checklist_file: "{{ bp_join_hc_checklist_var_dir }}/hc-checklist.md"
 bp_join_hc_checklist_config_server_name: Config Server
 bp_join_hc_checklist_portal_name: Portal Web Server
 bp_join_hc_checklist_auth_option: '{"use_new_authentication": true}'
+# Hosts listed in the checklist: the whole cluster for J70, only the new servers for add-node (playbook add-node.yml).
+bp_join_hc_checklist_hosts: "{{ bp_hosts }}"
+# The cluster-wide checks (Users Auth, Redis, Full Text Search) belong to the first registration only.
+bp_join_hc_checklist_cluster_checks: true

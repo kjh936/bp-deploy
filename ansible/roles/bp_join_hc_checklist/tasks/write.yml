@@ -1,0 +1,19 @@
+---
+# Write the checklist and show it on the console. Shared by J70 (cluster-join) and the add-node run.
+- name: Write the H&C checklist
+  ansible.builtin.template:
+    src: hc-checklist.md.j2
+    dest: "{{ bp_join_hc_checklist_file }}"
+    mode: "0644"
+  when: not ansible_check_mode
+
+- name: Read the checklist back for the console
+  ansible.builtin.slurp:
+    src: "{{ bp_join_hc_checklist_file }}"
+  register: bp_join_hc_checklist_text
+  when: not ansible_check_mode
+
+- name: Show the checklist
+  ansible.builtin.debug:
+    msg: "{{ (bp_join_hc_checklist_text.content | b64decode).splitlines() }}"
+  when: not ansible_check_mode

@@ -1,10 +1,15 @@
 # H&C 등록 체크리스트 ({{ bp_cluster_name }} 클러스터, 사이트 {{ bp_site_name }})
 
-Service Provider의 Hosts & Components에서 아래 순서로 등록하세요. 끝나면 컨트롤러에서 `bp-cluster-join --confirm hc`를 실행합니다.
+Service Provider의 Hosts & Components에서 아래 순서로 등록하세요.
+{% if bp_join_hc_checklist_cluster_checks %}
+끝나면 컨트롤러에서 `bp-cluster-join --confirm hc`를 실행합니다.
+{% else %}
+증설한 서버만 적었습니다. 등록한 뒤 각 컴포넌트가 Running인지 확인하세요. 이어서 실행할 명령은 없습니다.
+{% endif %}
 
 ## 1. 호스트별 등록
 
-{% for host in bp_hosts %}
+{% for host in bp_join_hc_checklist_hosts %}
 ### {{ host.name }} ({{ host.ip }})
 
 - [ ] Add host (Internal host name = `{{ host.name }}`)
@@ -23,7 +28,7 @@ Service Provider의 Hosts & Components에서 아래 순서로 등록하세요. �
 ## 2. 컴포넌트별 호스트 (수동 등록 때 화면을 덜 오가기 위한 표)
 
 {% set by_component = {} %}
-{% for host in bp_hosts %}
+{% for host in bp_join_hc_checklist_hosts %}
 {% for component in hostvars[host.name].bp_components | default([]) %}
 {% set _ = by_component.setdefault(component, []).append(host.name) %}
 {% endfor %}
@@ -34,10 +39,12 @@ Service Provider의 Hosts & Components에서 아래 순서로 등록하세요. �
 | {{ component }} | {{ by_component[component] | join(', ') }} |
 {% endfor %}
 
+{% if bp_join_hc_checklist_cluster_checks %}
 ## 3. 등록 뒤 확인
 
 - [ ] Users Auth 활성화: 테넌트 Advanced 옵션에 `{{ bp_join_hc_checklist_auth_option }}`를 넣으세요. (Users Auth 호스트: {{ bp_users_auth_hosts | join(', ') }})
 - [ ] Redis: master 1대({{ bp_redis.master }}), Sentinel {{ bp_redis.sentinels | length }}대({{ bp_redis.sentinels | join(', ') }})가 모두 Up인지 확인하세요.
 {% if groups['elastic'] | default([]) | length > 0 %}
 - [ ] Full Text Search: Elasticsearch 호스트({{ groups['elastic'] | join(', ') }})로 Full Text Search를 설정하세요.
+{% endif %}
 {% endif %}
