@@ -1,0 +1,40 @@
+---
+- name: Prepare
+  ansible.builtin.import_playbook: ../../../bp_identity/molecule/shared/prepare-common.yml
+
+- name: Install the fake Redis
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Copy the fake server and client
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/fake-redis.py"
+        dest: /usr/local/bin/fake-redis
+        mode: "0755"
+
+    - name: Create the redis-cli wrapper
+      ansible.builtin.copy:
+        dest: /usr/local/bin/redis-cli
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          exec /usr/bin/python3 /usr/local/bin/fake-redis cli "$@"
+
+    - name: Create the service units
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}.service"
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Molecule fake {{ item.name }}
+          [Service]
+          ExecStart=/usr/bin/python3 /usr/local/bin/fake-redis server {{ item.port }} /etc/redis/{{ item.conf }}{{ item.extra }}
+          [Install]
+          WantedBy=multi-user.target
+      loop:
+        - {name: redis, port: 6379, conf: redis.conf, extra: ""}
+        - {name: redis-sentinel, port: 26379, conf: sentinel.conf, extra: " sentinel"}
+
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true

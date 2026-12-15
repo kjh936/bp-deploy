@@ -1,0 +1,26 @@
+---
+# J50 bp-start, part 1 (runs once on the controller): Config Servers in config_servers order, then the Portal Web Servers
+# (restart, so they read the Redis settings). The Portal restart always reports changed: it is a deliberate restart.
+- name: Start the Config Servers in config_servers order
+  ansible.builtin.systemd:
+    name: "{{ bp_join_bp_start_config_server_unit }}"
+    state: started
+  delegate_to: "{{ item }}"
+  loop: "{{ bp_config_servers }}"
+
+- name: Wait for the Config Server port on each Config Server
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: "{{ bp_join_bp_start_config_server_port }}"
+    sleep: "{{ bp_join_bp_start_port_wait.delay }}"
+    timeout: "{{ bp_join_bp_start_port_wait.timeout }}"
+  delegate_to: "{{ item }}"
+  loop: "{{ bp_config_servers }}"
+  when: not ansible_check_mode
+
+- name: Restart the Portal Web Server so it picks up the Redis settings
+  ansible.builtin.systemd:
+    name: "{{ bp_join_bp_start_portal_unit }}"
+    state: restarted
+  delegate_to: "{{ item }}"
+  loop: "{{ bp_web_hosts }}"

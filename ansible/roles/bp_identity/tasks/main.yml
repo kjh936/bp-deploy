@@ -1,4 +1,104 @@
 ---
-# F10 bp_identity: tasks are implemented in stage 2 (ansible-firstboot).
-# Variables: docs/contracts/inventory.md
-[]
+# F10 identity: hostname, machine-id, SSH host keys, /etc/hosts, deploy_ssh key.
+- name: Read the static hostname file
+  ansible.builtin.slurp:
+    src: "{{ bp_identity_hostname_file }}"
+  register: bp_identity_hostname_current
+  failed_when: false
+  tags: [F10]
+
+- name: Set the hostname
+  ansible.builtin.command: hostnamectl set-hostname {{ bp_node_name | quote }}
+  changed_when: true
+  when: (bp_identity_hostname_current.content | default('') | b64decode | trim) != bp_node_name
+  tags: [F10]
+
+- name: Check the machine-id file
+  ansible.builtin.stat:
+    path: "{{ bp_identity_machine_id_file }}"
+  register: bp_identity_machine_id
+  tags: [F10]
+
+- name: Create a machine-id only when it is empty
+  ansible.builtin.command: systemd-machine-id-setup
+  changed_when: true
+  when: not bp_identity_machine_id.stat.exists or bp_identity_machine_id.stat.size == 0
+  tags: [F10]
+
+- name: Generate missing SSH host keys
+  ansible.builtin.command: ssh-keygen -A
+  args:
+    creates: "{{ bp_identity_ssh_host_key_marker }}"
+  tags: [F10]
+
+- name: Write /etc/hosts with the real IP of every host
+  ansible.builtin.template:
+    src: hosts.j2
+    dest: "{{ bp_identity_hosts_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+    unsafe_writes: "{{ bp_identity_unsafe_writes }}"
+  tags: [F10]
+
+- name: Authorize the deploy_ssh public key for cluster-join
+  ansible.posix.authorized_key:
+    user: "{{ bp_identity_authorized_user }}"
+    key: "{{ bp_secrets.deploy_ssh.public_key | trim }}"
+    key_options: "{{ bp_identity_authorized_key_options }}"
+    manage_dir: true
+  no_log: true
+  tags: [F10]
+
+- name: Create the deploy_ssh key directory on the controller
+  ansible.builtin.file:
+    path: "{{ bp_identity_private_key_path | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ bp_identity_private_key_dir_mode }}"
+  when: bp_node_name == bp_controller
+  tags: [F10]
+
+- name: Write the deploy_ssh private key on the controller
+  ansible.builtin.copy:
+    content: "{{ bp_secrets.deploy_ssh.private_key | trim }}\n"
+    dest: "{{ bp_identity_private_key_path }}"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: bp_node_name == bp_controller
+  tags: [F10]
+
+- name: Write the deploy_ssh public key on the controller
+  ansible.builtin.copy:
+    content: "{{ bp_secrets.deploy_ssh.public_key | trim }}\n"
+    dest: "{{ bp_identity_private_key_path }}.pub"
+    owner: root
+    group: root
+    mode: "0644"
+  no_log: true
+  when: bp_node_name == bp_controller
+  tags: [F10]
+
+- name: Resolve the own host name
+  ansible.builtin.command: getent hosts {{ bp_node_name | quote }}
+  register: bp_identity_getent
+  changed_when: false
+  failed_when: false
+  tags: [F10]
+
+- name: Check that the own host name resolves to the real IP
+  ansible.builtin.assert:
+    that:
+      - bp_identity_getent.rc == 0
+      - bp_identity_getent.stdout.split()[0] not in ['127.0.0.1', '::1']
+      - bp_identity_getent.stdout.split()[0] == bp_ip
+    quiet: true
+    fail_msg: |-
+      무엇이: {{ bp_node_name }}이(가) 실제 IP({{ bp_ip }})로 해석되지 않습니다 (getent 결과: {{ bp_identity_getent.stdout | default('없음') }}).
+      왜: /etc/hosts의 자기 이름 줄이 127.0.0.1이거나 없어서 BP 서비스가 잘못된 주소를 알립니다.
+      다음 할 일: '/etc/hosts'에서 {{ bp_node_name }} 줄을 확인한 뒤 'bp-firstboot --rerun F10'을 실행하세요.
+  tags: [F10]

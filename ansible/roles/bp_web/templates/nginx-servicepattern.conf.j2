@@ -1,0 +1,34 @@
+# Managed by bp-deploy (F65 web). Edit the answer file, not this file.
+include {{ bp_web_conf_dir }}/users-auth_upstream.inc;
+
+{% for upstream in bp_web_upstreams %}
+upstream {{ upstream.name }} {
+{% for host in bp_web_hosts %}
+    server {{ host }}:{{ bp_web_nginx_ports[upstream.port_index] }};
+{% endfor %}
+}
+{% endfor %}
+
+server {
+    listen {{ bp_web_http_port }};
+    server_name {{ bp_public_hostname }};
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen {{ bp_web_https_port }} ssl;
+    server_name {{ bp_public_hostname }};
+    ssl_certificate {{ bp_web_pem }};
+    ssl_certificate_key {{ bp_web_pem }};
+{% for upstream in bp_web_upstreams %}
+
+    location {{ upstream.location }} {
+        proxy_pass http://{{ upstream.name }};
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+{% endfor %}
+
+    include {{ bp_web_conf_dir }}/users-auth_location.inc;
+}

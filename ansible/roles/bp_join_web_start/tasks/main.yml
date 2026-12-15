@@ -1,0 +1,76 @@
+---
+# J60 web-start: nginx on the web hosts, keepalived on the VRRP hosts. The VIP must sit on exactly one host and the
+# agent desktop URL must answer.
+- name: Enable and start nginx on the web hosts
+  ansible.builtin.systemd:
+    name: "{{ bp_join_web_start_nginx_unit }}"
+    enabled: true
+    state: started
+  when: "'web' in bp_roles"
+
+- name: Enable and start keepalived on the VRRP hosts
+  ansible.builtin.systemd:
+    name: "{{ bp_join_web_start_keepalived_unit }}"
+    enabled: true
+    state: started
+  when: "'vrrp' in bp_roles"
+
+- name: Wait for the HTTPS port on the web hosts
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: "{{ bp_join_web_start_https_port }}"
+    sleep: "{{ bp_join_web_start_port_wait.delay }}"
+    timeout: "{{ bp_join_web_start_port_wait.timeout }}"
+  when:
+    - "'web' in bp_roles"
+    - not ansible_check_mode
+
+- name: Wait until the VIP answers on HTTPS
+  ansible.builtin.wait_for:
+    host: "{{ bp_vip.address }}"
+    port: "{{ bp_join_web_start_https_port }}"
+    sleep: "{{ bp_join_web_start_port_wait.delay }}"
+    timeout: "{{ bp_join_web_start_port_wait.timeout }}"
+  delegate_to: localhost
+  run_once: true
+  when:
+    - bp_vip is mapping
+    - not ansible_check_mode
+
+- name: List the IPv4 addresses of the VRRP hosts
+  ansible.builtin.command:
+    argv: ["{{ bp_join_web_start_ip }}", -4, -o, addr, show]
+  register: bp_join_web_start_addresses
+  changed_when: false
+  when:
+    - "'vrrp' in bp_roles"
+    - bp_vip is mapping
+    - not ansible_check_mode
+
+- name: Remember whether this host holds the VIP
+  ansible.builtin.set_fact:
+    bp_join_web_start_has_vip: "{{ (bp_vip.address ~ '/') in bp_join_web_start_addresses.stdout }}"
+  when:
+    - "'vrrp' in bp_roles"
+    - bp_vip is mapping
+    - not ansible_check_mode
+
+- name: Check that exactly one host holds the VIP
+  ansible.builtin.assert:
+    that: bp_join_web_start_holders | length == 1
+    fail_msg: |-
+      [E4] 무엇이: VIP {{ bp_vip.address }}를 가진 호스트가 {{ bp_join_web_start_holders | length }}대입니다(기대: 1대).
+      왜: keepalived가 아직 master를 정하지 못했거나 virtual_router_id가 다른 장비와 겹칩니다.
+      다음 할 일: 웹 호스트에서 'systemctl status keepalived'와 'ip addr'을 확인한 뒤 'bp-cluster-join --from J60'을 실행하세요.
+    quiet: true
+  vars:
+    bp_join_web_start_holders: >-
+      {{ groups['vrrp'] | default([]) | select('in', ansible_play_hosts_all) |
+         map('extract', hostvars, 'bp_join_web_start_has_vip') | select | list }}
+  run_once: true
+  when:
+    - bp_vip is mapping
+    - not ansible_check_mode
+
+- name: Check that the agent desktop URL answers
+  ansible.builtin.import_tasks: verify.yml

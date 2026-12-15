@@ -1,0 +1,49 @@
+---
+# J90 finalize: record the BP version and image of this cluster (cluster-release.json, V-32). report.json is written
+# by the bp_state callback at the end of the run. The file is only rewritten when the release changes.
+- name: Read the image release of the controller
+  ansible.builtin.slurp:
+    src: "{{ bp_join_finalize_image_release_file }}"
+  register: bp_join_finalize_image
+  failed_when: false
+
+- name: Read the existing cluster release
+  ansible.builtin.slurp:
+    src: "{{ bp_join_finalize_release_file }}"
+  register: bp_join_finalize_old
+  failed_when: false
+
+- name: Write cluster-release.json
+  ansible.builtin.copy:
+    content: "{{ bp_join_finalize_doc | to_nice_json(indent=2) }}\n"
+    dest: "{{ bp_join_finalize_release_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    bp_join_finalize_img: >-
+      {{ (bp_join_finalize_image.content | b64decode | from_json) if bp_join_finalize_image.content is defined else {} }}
+    bp_join_finalize_prev: >-
+      {{ (bp_join_finalize_old.content | b64decode | from_json) if bp_join_finalize_old.content is defined else {} }}
+    bp_join_finalize_now: "{{ now().astimezone().isoformat(timespec='seconds') }}"
+    bp_join_finalize_same: >-
+      {{ bp_join_finalize_prev.image_name | default('') == bp_join_finalize_img.image_name | default('') and
+         bp_join_finalize_prev.bp_version | default('') == bp_version }}
+    bp_join_finalize_history_entry:
+      bp_version: "{{ bp_version }}"
+      image_name: "{{ bp_join_finalize_img.image_name | default('') }}"
+      recorded_at: "{{ bp_join_finalize_now }}"
+      recorded_by: "{{ bp_join_finalize_recorded_by }}"
+    bp_join_finalize_new:
+      schema_version: 1
+      cluster_name: "{{ bp_cluster_name }}"
+      site_name: "{{ bp_site_name }}"
+      bp_version: "{{ bp_version }}"
+      image_name: "{{ bp_join_finalize_img.image_name | default('') }}"
+      image_build: "{{ bp_join_finalize_img.build | default('') }}"
+      os_release: "{{ bp_join_finalize_img.os_release | default('') }}"
+      recorded_at: "{{ bp_join_finalize_now }}"
+      recorded_by: "{{ bp_join_finalize_recorded_by }}"
+      history: "{{ bp_join_finalize_prev.history | default([]) + [bp_join_finalize_history_entry] }}"
+    bp_join_finalize_doc: "{{ bp_join_finalize_prev if bp_join_finalize_same | bool else bp_join_finalize_new }}"
+  when: not ansible_check_mode

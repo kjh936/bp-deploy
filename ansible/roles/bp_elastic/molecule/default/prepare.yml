@@ -1,0 +1,15 @@
+---
+- name: Prepare
+  ansible.builtin.import_playbook: ../../../bp_identity/molecule/shared/prepare-common.yml
+  vars:
+    bp_mol_fake_services:
+      - {name: elasticsearch}
+
+- name: Create the elasticsearch group
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Group
+      ansible.builtin.group:
+        name: elasticsearch
+        system: true

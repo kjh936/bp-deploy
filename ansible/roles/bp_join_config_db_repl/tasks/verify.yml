@@ -1,0 +1,20 @@
+---
+# Replication must run (IO and SQL threads Yes) and Seconds_Behind_Master must not be NULL.
+# Also used by J80 (bp_join_post_verify) through import_role tasks_from.
+- name: Wait until the Config DB slave replicates without NULL lag
+  community.mysql.mysql_replication:
+    mode: getreplica
+    login_user: "{{ bp_join_config_db_repl_user }}"
+    login_password: "{{ bp_secrets.mariadb.root_password }}"
+    login_unix_socket: "{{ bp_join_config_db_repl_socket }}"
+  delegate_to: "{{ (bp_config_db | default({}, true)).slave | default(inventory_hostname, true) }}"
+  register: bp_join_config_db_repl_check
+  changed_when: false
+  no_log: true
+  until:
+    - bp_join_config_db_repl_check.Slave_IO_Running | default('No') == 'Yes'
+    - bp_join_config_db_repl_check.Slave_SQL_Running | default('No') == 'Yes'
+    - bp_join_config_db_repl_check.Seconds_Behind_Master | default(none) is not none
+  retries: "{{ bp_join_config_db_repl_lag_retries }}"
+  delay: "{{ bp_join_config_db_repl_lag_delay }}"
+  when: bp_config_db is mapping and bp_config_db.slave is string

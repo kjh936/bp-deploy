@@ -1,3 +1,12 @@
 ---
-# F30 bp_firewall defaults. Put [추정] values here so they can change without code edits.
-{}
+# F30 bp_firewall defaults. Source: design "방화벽 규칙 (iptables)" and catalog/roles.yaml firewall.
+bp_firewall_catalog_file: "{{ (bp_catalog_dir | default('/opt/bp-deploy/catalog')) ~ '/roles.yaml' }}"
+bp_firewall_catalog: "{{ lookup('ansible.builtin.file', bp_firewall_catalog_file) | from_yaml }}"
+bp_firewall_rules_file: /etc/sysconfig/iptables
+bp_firewall_service: iptables
+# firewalld would flush our rules on start, so it must stay off.
+bp_firewall_conflicting_services: [firewalld]
+# [추정] RHEL stock policy: INPUT accept + trailing REJECT, FORWARD drop.
+bp_firewall_forward_policy: DROP
+bp_firewall_reject_rule: "-A INPUT -j REJECT --reject-with icmp-host-prohibited"
+bp_firewall_test_command: iptables-restore --test

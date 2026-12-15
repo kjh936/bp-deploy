@@ -1,0 +1,3 @@
+---
+- name: Prepare
+  ansible.builtin.import_playbook: ../../../bp_identity/molecule/shared/prepare-common.yml

@@ -1,4 +1,58 @@
 ---
-# F30 bp_firewall: tasks are implemented in stage 2 (ansible-firstboot).
-# Variables: docs/contracts/inventory.md
-[]
+# F30 firewall: render iptables rules, test, apply, keep enabled.
+- name: Stop and disable firewalld so that it cannot replace the rules
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: false
+    state: stopped
+  loop: "{{ bp_firewall_conflicting_services }}"
+  register: bp_firewall_conflict
+  failed_when:
+    - bp_firewall_conflict.failed | default(false)
+    - "'Could not find' not in (bp_firewall_conflict.msg | default(''))"
+  tags: [F30]
+
+- name: Write the iptables rules (tested with iptables-restore --test before replacing)
+  ansible.builtin.template:
+    src: iptables.rules.j2
+    dest: "{{ bp_firewall_rules_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+    backup: true
+    validate: "{{ bp_firewall_test_command }} %s"
+  notify: Reload iptables
+  tags: [F30]
+
+- name: Enable and start the iptables service
+  ansible.builtin.systemd:
+    name: "{{ bp_firewall_service }}"
+    enabled: true
+    state: started
+  tags: [F30]
+
+- name: Apply changed rules now
+  ansible.builtin.meta: flush_handlers
+  tags: [F30]
+
+- name: Count the INPUT rules in the saved file
+  ansible.builtin.command: grep -c '^-A INPUT' {{ bp_firewall_rules_file }}
+  register: bp_firewall_file_count
+  changed_when: false
+  tags: [F30]
+
+- name: Count the INPUT rules that are active
+  ansible.builtin.command: iptables -S INPUT
+  register: bp_firewall_live
+  changed_when: false
+  tags: [F30]
+
+- name: Check that the active rule count matches the file
+  ansible.builtin.assert:
+    that: (bp_firewall_live.stdout_lines | select('match', '^-A INPUT') | list | length) == (bp_firewall_file_count.stdout | int)
+    quiet: true
+    fail_msg: |-
+      무엇이: 적용된 iptables INPUT 규칙 수가 파일({{ bp_firewall_file_count.stdout }}개)과 다릅니다.
+      왜: iptables 서비스가 규칙을 읽지 못했거나 다른 도구가 규칙을 바꿨습니다.
+      다음 할 일: 'systemctl status iptables'와 'iptables -S INPUT'을 확인한 뒤 'bp-firstboot --rerun F30'을 실행하세요.
+  tags: [F30]

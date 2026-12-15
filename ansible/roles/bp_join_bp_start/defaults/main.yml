@@ -1,0 +1,13 @@
+---
+# J50 bp_join_bp_start defaults (design J50 and "cluster-join의 대규모 처리").
+bp_join_bp_start_catalog_dir: "{{ bp_catalog_dir | default(playbook_dir ~ '/../../catalog') }}"
+bp_join_bp_start_catalog: "{{ lookup('ansible.builtin.file', bp_join_bp_start_catalog_dir ~ '/roles.yaml') | from_yaml }}"
+# TODO(BP 확인) BP systemd unit names (docs/open-items.md OI-04), taken from catalog/roles.yaml bp_autostart.
+bp_join_bp_start_config_server_unit: "{{ bp_join_bp_start_catalog.roles['config-server'].bp_autostart[0] }}"
+bp_join_bp_start_portal_unit: "{{ bp_join_bp_start_catalog.roles['web'].bp_autostart[0] }}"
+bp_join_bp_start_config_server_port: "{{ bp_join_bp_start_catalog.roles['config-server'].wait_ports[0] }}"
+bp_join_bp_start_port_wait: "{{ bp_join_bp_start_catalog.port_wait }}"
+# TODO(BP 확인) path of sp_servers.sh (design names the script only). [추정] same directory as dbCreate.sh's sibling "bin".
+bp_join_bp_start_sp_servers: /usr/lib/servicepattern/bin/sp_servers.sh
+# RTP hosts are restarted two at a time (design "cluster-join의 대규모 처리"); the playbook's `serial` uses this value.
+bp_join_bp_start_rtp_batch: 2

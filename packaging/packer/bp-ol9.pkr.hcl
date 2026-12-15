@@ -77,18 +77,26 @@ locals {
   repo_root = "${path.root}/../.."
   # Only the directories B50 installs on the VM (bp_image_bp_tool_subdirs). No .git, manager/, client/, tests/, docs/.
   tool_dirs = "bin bpdeploy ansible catalog systemd tools packaging"
-  tool_tar  = "${var.output_dir}-tool.tar.gz"
+  # Offline collection bundle made by tools/bundle-collections.sh (not tracked by git).
+
+  collections_dir = "ansible/collections/ansible_collections"
+
+  tool_tar = "${var.output_dir}-tool.tar.gz"
 }
 
 build {
   sources = ["source.qemu.bp_ol9"]
 
-  # Pack git-tracked files of the tool directories only (untracked files and molecule scenarios stay out).
+  # Pack git-tracked files of the tool directories plus the offline collection bundle (D-51: the bundle is .gitignored,
+  # so git ls-files never lists it). The bundle must match requirements.yml or the build stops here.
   provisioner "shell-local" {
     execute_command = ["bash", "-o", "pipefail", "-c", "{{ .Vars }} {{ .Script }}"]
     inline = [
-      "cd ${local.repo_root} && git ls-files -z -- ${local.tool_dirs} ':!ansible/roles/*/molecule' | tar --null -T - -czf ${abspath(local.tool_tar)}",
-      "test -s ${abspath(local.tool_tar)} && tar -tzf ${abspath(local.tool_tar)} | grep -q .",
+      "cd ${local.repo_root} && { tools/bundle-collections.sh verify || { echo '빌드 중단: Ansible 컬렉션 번들이 없거나 requirements.yml과 다릅니다. 먼저 tools/bundle-collections.sh download <디렉터리> 후 install <디렉터리>, 또는 git 을 실행하세요.' >&2; exit 1; }; }",
+      "cd ${local.repo_root} && test -d ${local.collections_dir}",
+      "cd ${local.repo_root} && { git ls-files -z -- ${local.tool_dirs} ':!ansible/roles/*/molecule'; printf '%s\\0' ${local.collections_dir}; } | tar --null -T - -czf ${abspath(local.tool_tar)}",
+      "test -s ${abspath(local.tool_tar)} && tar -tzf ${abspath(local.tool_tar)} | grep . >/dev/null",
+      "tar -tzf ${abspath(local.tool_tar)} | grep '^${local.collections_dir}/.*MANIFEST.json$' >/dev/null",
     ]
   }
 

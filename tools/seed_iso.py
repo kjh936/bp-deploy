@@ -15,10 +15,17 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 from typing import Any
 
 import yaml
+
+try:  # D-43: one source of truth for the file name (must equal manager/seediso.py PASSPHRASE_FILE)
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from bpdeploy.inputs import SEED_PASSPHRASE_FILE as PASSPHRASE_FILE
+except ImportError:  # tools/ copied alone onto a build PC
+    PASSPHRASE_FILE = "site-passphrase"
 
 VOLUME_LABEL = "cidata"
 USER_DATA = "#cloud-config\n"
@@ -62,7 +69,20 @@ def find_iso_tool() -> list[str] | None:
     return None
 
 
-def stage_files(stage: str, name: str, answer_path: str, secrets_path: str | None) -> list[str]:
+def read_passphrase(path: str) -> str:
+    """Passphrase file content, UTF-8, trailing newlines removed. Never echoed."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read().rstrip("\r\n")
+    except (OSError, UnicodeDecodeError):
+        raise SeedError("무엇이: 암호문구 파일을 읽지 못했습니다.\n왜: 파일이 없거나 UTF-8이 아닙니다.\n다음 할 일: 경로와 인코딩을 확인하세요.") from None
+    if not text:
+        raise SeedError("무엇이: 암호문구 파일이 비어 있습니다.\n다음 할 일: 사이트 암호문구를 파일에 적으세요.")
+    return text
+
+
+def stage_files(stage: str, name: str, answer_path: str, secrets_path: str | None,
+                passphrase: str | None = None) -> list[str]:
     os.chmod(stage, 0o700)
     with open(os.path.join(stage, "meta-data"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write(meta_data(name))
@@ -73,11 +93,15 @@ def stage_files(stage: str, name: str, answer_path: str, secrets_path: str | Non
     if secrets_path:
         shutil.copyfile(secrets_path, os.path.join(stage, "secrets.input.yaml"))
         files.append("secrets.input.yaml")
+    if passphrase:
+        with open(os.path.join(stage, PASSPHRASE_FILE), "w", encoding="utf-8", newline="") as fh:
+            fh.write(passphrase)
+        files.append(PASSPHRASE_FILE)
     return files
 
 
 def build_iso(stage: str, out_iso: str, tool: list[str]) -> None:
-    cmd = tool + ["-quiet", "-V", VOLUME_LABEL, "-J", "-r", "-o", out_iso, stage]
+    cmd = tool + ["-quiet", "-iso-level", "3", "-V", VOLUME_LABEL, "-J", "-r", "-o", out_iso, stage]
     result = subprocess.run(cmd, check=False, capture_output=True)  # noqa: S603
     if result.returncode != 0:
         raise SeedError("무엇이: ISO 생성 도구가 실패했습니다.\n왜: {}\n다음 할 일: 출력 폴더 권한과 여유 공간을 확인하세요.".format(result.stderr.decode("utf-8", "replace").strip()[:300]))
@@ -85,7 +109,7 @@ def build_iso(stage: str, out_iso: str, tool: list[str]) -> None:
 
 
 def make_seed_isos(answer_path: str, secrets_path: str | None, out_dir: str,
-                   only: list[str] | None = None) -> list[dict[str, Any]]:
+                   only: list[str] | None = None, passphrase_file: str | None = None) -> list[dict[str, Any]]:
     """Create one ISO per host. Returns [{name, iso, files}]."""
     names = host_names(answer_path)
     if only:
@@ -95,6 +119,7 @@ def make_seed_isos(answer_path: str, secrets_path: str | None, out_dir: str,
         names = [n for n in names if n in only]
     if secrets_path and not os.path.isfile(secrets_path):
         raise SeedError(f"무엇이: 비밀 파일이 없습니다: {secrets_path}\n다음 할 일: 경로를 확인하거나 비밀 파일 없이(사이트 암호문구) 실행하세요.")
+    passphrase = read_passphrase(passphrase_file) if passphrase_file else None
     tool = find_iso_tool()
     if tool is None:
         raise SeedError("무엇이: ISO 생성 도구(xorriso, genisoimage, mkisofs)가 없습니다.\n다음 할 일: xorriso 패키지를 설치하세요.")
@@ -105,7 +130,7 @@ def make_seed_isos(answer_path: str, secrets_path: str | None, out_dir: str,
         for name in names:
             out_iso = os.path.join(out_dir, f"seed-{name}.iso")
             with tempfile.TemporaryDirectory(prefix="bp-seed-") as stage:
-                files = stage_files(stage, name, answer_path, secrets_path)
+                files = stage_files(stage, name, answer_path, secrets_path, passphrase)
                 build_iso(stage, out_iso, tool)
             results.append({"name": name, "iso": out_iso, "files": files})
     finally:

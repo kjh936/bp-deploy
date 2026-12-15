@@ -1,3 +1,16 @@
 ---
-# F35 bp_storage defaults. Put [추정] values here so they can change without code edits.
-{}
+# F35 bp_storage defaults. Source: design F35 and catalog/roles.yaml data_mount, data_paths.
+bp_storage_catalog_file: "{{ (bp_catalog_dir | default('/opt/bp-deploy/catalog')) ~ '/roles.yaml' }}"
+bp_storage_catalog: "{{ lookup('ansible.builtin.file', bp_storage_catalog_file) | from_yaml }}"
+bp_storage_fstype: xfs
+# Owner of each data path. Users come from the RPMs (spuser: BP, mysql: MariaDB, mongod: MongoDB).
+bp_storage_owners:
+  mysql: mysql
+  mongo: mongod
+  audio: spuser
+  screens: spuser
+# Only whole disks with these names are candidates for the automatic data disk.
+bp_storage_disk_pattern: '^(sd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme[0-9]+n[0-9]+)$'
+# Never auto-select or format disks inside a container: /sys/block lists the host disks (molecule safety).
+# Without facts this fails closed (treated as a container).
+bp_storage_in_container: "{{ (ansible_facts.virtualization_type | default('container')) in ['docker', 'podman', 'container', 'lxc'] }}"

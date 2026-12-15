@@ -1,0 +1,29 @@
+---
+# J80 post-verify (after --confirm hc): replication state again, MongoDB replica set, web URL.
+- name: Check the Config DB replication again
+  ansible.builtin.import_role:
+    name: bp_join_config_db_repl
+    tasks_from: verify.yml
+
+- name: Check the Reporting DB replication again
+  ansible.builtin.import_role:
+    name: bp_join_reporting_db_repl
+    tasks_from: verify.yml
+
+- name: Check the MongoDB replica set again
+  community.mongodb.mongodb_status:
+    login_host: localhost
+    login_port: "{{ bp_join_post_verify_mongo_port }}"
+    login_user: "{{ bp_join_post_verify_mongo_user if (bp_options.mongo_auth | default(false)) else omit }}"
+    login_password: "{{ bp_secrets.mongo.password if (bp_options.mongo_auth | default(false)) else omit }}"
+    replica_set: "{{ bp_mongo.replset }}"
+    poll: 25
+    interval: 5
+  delegate_to: "{{ bp_mongo.members[0] }}"
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Check the web URL again
+  ansible.builtin.import_role:
+    name: bp_join_web_start
+    tasks_from: verify.yml

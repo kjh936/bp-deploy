@@ -1,0 +1,16 @@
+# Managed by bp-deploy (F55 sentinel). Created once; Sentinel rewrites this file on every failover.
+port {{ bp_redis_sentinel_port }}
+bind 0.0.0.0 -::*
+protected-mode no
+daemonize no
+supervised systemd
+dir {{ bp_redis_data_dir }}
+logfile {{ bp_redis_log_dir }}/sentinel.log
+aclfile {{ bp_redis_conf_dir }}/sentinel.acl
+sentinel monitor {{ bp_redis.master_name }} {{ bp_redis.master }} {{ bp_redis_port }} {{ bp_sentinel_quorum }}
+sentinel auth-user {{ bp_redis.master_name }} {{ bp_redis_replication_user }}
+sentinel auth-pass {{ bp_redis.master_name }} {{ bp_redis_replication_password }}
+sentinel sentinel-user {{ bp_redis_replication_user }}
+sentinel sentinel-pass {{ bp_redis_replication_password }}
+sentinel resolve-hostnames yes
+sentinel announce-hostnames yes

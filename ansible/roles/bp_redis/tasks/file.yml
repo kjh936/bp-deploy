@@ -1,0 +1,43 @@
+---
+# One config file. Rendered only while it has no marker (or is missing); afterwards the service owns it.
+- name: Look for the marker
+  ansible.builtin.stat:
+    path: "{{ bp_redis_marker_dir }}/{{ bp_redis_file.name }}.created"
+  register: bp_redis_marker
+  tags: [F55]
+
+- name: Look for the file
+  ansible.builtin.stat:
+    path: "{{ bp_redis_conf_dir }}/{{ bp_redis_file.name }}"
+  register: bp_redis_present
+  tags: [F55]
+
+- name: Remember files that already existed
+  ansible.builtin.set_fact:
+    bp_redis_existing: "{{ (bp_redis_existing | default([])) + [bp_redis_file.name] }}"
+  when: bp_redis_marker.stat.exists and bp_redis_present.stat.exists
+  tags: [F55]
+
+- name: Render the file for the first time
+  ansible.builtin.template:
+    src: "{{ bp_redis_file.name }}.j2"
+    dest: "{{ bp_redis_conf_dir }}/{{ bp_redis_file.name }}"
+    owner: "{{ bp_redis_system_user }}"
+    group: "{{ bp_redis_system_user }}"
+    mode: "{{ bp_redis_conf_mode }}"
+    backup: true
+    force: true
+  no_log: true
+  notify: "Restart {{ bp_redis_file.service }}"
+  when: not (bp_redis_marker.stat.exists and bp_redis_present.stat.exists)
+  tags: [F55]
+
+- name: Write the marker
+  ansible.builtin.copy:
+    content: "created by bp-deploy F55\n"
+    dest: "{{ bp_redis_marker_dir }}/{{ bp_redis_file.name }}.created"
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+  tags: [F55]

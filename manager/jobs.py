@@ -131,7 +131,7 @@ class JobStore:
             except ManagerError as e:
                 job.state, job.error = (
                     "failed",
-                    {"code": e.code, "message": e.message, "hint": e.hint, "exit_code": None},
+                    {"code": e.code, "message": e.message, "hint": e.hint, "exit_code": e.extra.get("exit_code")},
                 )
             except Exception:  # noqa: BLE001 - never leak details; the log has the type only
                 job.state = "failed"
@@ -216,6 +216,17 @@ class JobStore:
                 409, "not_cancellable", "취소할 수 없는 작업입니다.", "업로드 작업만 취소할 수 있습니다."
             )
         job.cancel_requested = True
+        return job
+
+    def resolve(self, job_id: str, state: str) -> Job:
+        """Close a job that stayed in waiting_operator (the person did the manual step)."""
+        job = self.get(job_id)
+        if job.state != "waiting_operator" or state not in ("succeeded", "failed", "cancelled"):
+            raise ManagerError(409, "not_waiting", "사람의 확인을 기다리는 작업이 아닙니다.", "")
+        job.state, job.finished = state, now_iso()
+        if state == "succeeded":
+            job.progress = 100
+        self._persist(job)
         return job
 
     def any_active(self) -> bool:

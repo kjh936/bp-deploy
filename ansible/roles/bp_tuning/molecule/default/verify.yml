@@ -1,0 +1,21 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Read the live values
+      ansible.builtin.command: sysctl -n net.ipv4.tcp_keepalive_time
+      register: bp_tuning_mol_value
+      changed_when: false
+
+    - name: Read the limits file
+      ansible.builtin.slurp:
+        src: /etc/security/limits.d/service_pattern_limits.conf
+      register: bp_tuning_mol_limits
+
+    - name: Check
+      ansible.builtin.assert:
+        that:
+          - bp_tuning_mol_value.stdout == '7000'
+          - (bp_tuning_mol_limits.content | b64decode) is search('spuser hard nofile 8192')
+          - (bp_tuning_mol_limits.content | b64decode) is search('spuser soft nofile 8192')

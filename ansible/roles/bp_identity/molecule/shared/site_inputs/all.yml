@@ -1,0 +1,69 @@
+---
+# Shared molecule inputs: a single-mode site with one node (docs/contracts/inventory.md section 3).
+bp_schema_version: 1
+bp_site_name: molecule
+bp_mode: single
+bp_version: 5.0.0
+bp_timezone: UTC
+bp_domain: example.test
+bp_search_domain: null
+bp_ntp_servers: [ntp1.example.test, ntp2.example.test]
+bp_dns_servers: [10.0.6.2]
+bp_cluster_cidr: 10.0.6.0/24
+bp_interface: auto
+bp_public_hostname: bp.example.test
+bp_vip: null
+bp_site_fingerprint: 3fa91c0d
+bp_cluster_name: default
+bp_controller: bp-node1
+bp_hosts:
+  - {name: bp-node1, ip: 10.0.6.11, prefix: 24, gateway: 10.0.6.1}
+bp_config_servers: [bp-node1]
+bp_config_db: {master: bp-node1, slave: null}
+bp_reporting_db: null
+bp_mongo: {replset: rs0, members: [bp-node1], arbiter: null}
+bp_redis: {master_name: bpmaster, master: bp-node1, replica: null, sentinels: [bp-node1]}
+bp_sentinel_quorum: 1
+bp_users_auth_hosts: [bp-node1]
+bp_web_hosts: [bp-node1]
+bp_options:
+  mongo_auth: false
+  monit: false
+  snmp_source: null
+  influxdb: false
+  sip_alt_port: false
+bp_catalog_dir: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}/../../../catalog"
+bp_force: []
+ansible_ssh_private_key_file: /etc/bp-deploy/ssh/deploy_ed25519
+bp_secrets:
+  mariadb:
+    root_password: RootPw0123456789abcdefghijklmnopq
+    super_password: SuperPw0123456789abcdefghijklmnop
+    readerwriter_password: RwPw0123456789abcdefghijklmnopqr
+    replicator_password: ReplPw0123456789abcdefghijklmnopq
+  mongo:
+    auth_enabled: false
+    user: dbuser
+    password: MongoPw0123456789abcdefghijklmnopq
+    keyfile_b64: bW9sZWN1bGUta2V5ZmlsZS1jb250ZW50LTAxMjM0NTY3ODk=
+  redis:
+    username: bpuser
+    password: RedisPw0123456789abcdefghijklmnop
+    admin_username: bpadmin
+    admin_password: RedisAdm0123456789abcdefghijklmno
+  users_auth:
+    enc_key: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    private_key_pem: ""
+    public_key_pem: ""
+  tls:
+    server_pem: ""
+  keepalived:
+    auth_pass: Kp8chars
+  deploy_ssh:
+    private_key: |
+      -----BEGIN OPENSSH PRIVATE KEY-----
+      bW9sZWN1bGUtZmFrZS1rZXk=
+      -----END OPENSSH PRIVATE KEY-----
+    public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMoleculeFakeKeyMoleculeFakeKeyMoleculeFake deploy@molecule
+  elastic:
+    elastic_sync_password: ElasticPw0123456789abcdefghijklm

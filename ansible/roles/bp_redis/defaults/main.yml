@@ -1,3 +1,45 @@
 ---
-# F55 bp_redis defaults. Put [추정] values here so they can change without code edits.
-{}
+# F55 bp_redis defaults. Source: design F55, "멱등성" (conf files are created once, then CONFIG GET/SET), catalog redis/sentinel.
+bp_redis_catalog_file: "{{ (bp_catalog_dir | default('/opt/bp-deploy/catalog')) ~ '/roles.yaml' }}"
+bp_redis_catalog: "{{ lookup('ansible.builtin.file', bp_redis_catalog_file) | from_yaml }}"
+bp_redis_conf_dir: "{{ bp_redis_catalog.roles.redis.configs[0] | dirname }}"
+bp_redis_service: "{{ bp_redis_catalog.roles.redis.services[0] }}"
+bp_redis_sentinel_service: "{{ bp_redis_catalog.roles.sentinel.services[0] }}"
+bp_redis_port: "{{ bp_redis_catalog.roles.redis.wait_ports[0] }}"
+bp_redis_sentinel_port: "{{ bp_redis_catalog.roles.sentinel.wait_ports[0] }}"
+bp_redis_port_wait: "{{ bp_redis_catalog.port_wait }}"
+bp_redis_system_user: redis
+bp_redis_data_dir: /var/lib/redis
+bp_redis_log_dir: /var/log/redis
+# One marker file per config file. While it exists the file belongs to Redis/Sentinel (they rewrite it) and is never rendered again.
+bp_redis_marker_dir: /var/lib/bp-deploy/markers
+bp_redis_cli: redis-cli
+# Base command lines. The password is passed in REDISCLI_AUTH, never on the command line.
+bp_redis_server_cli:
+  - "{{ bp_redis_cli }}"
+  - --user
+  - "{{ bp_secrets.redis.admin_username }}"
+  - -p
+  - "{{ bp_redis_port }}"
+  - --no-auth-warning
+bp_redis_sentinel_cli:
+  - "{{ bp_redis_cli }}"
+  - --user
+  - "{{ bp_secrets.redis.admin_username }}"
+  - -p
+  - "{{ bp_redis_sentinel_port }}"
+  - --no-auth-warning
+bp_redis_conf_mode: "0640"
+# [추정] Replicas and Sentinel authenticate with the admin account (masteruser / auth-user / sentinel-user).
+bp_redis_replication_user: "{{ bp_secrets.redis.admin_username }}"
+bp_redis_replication_password: "{{ bp_secrets.redis.admin_password }}"
+# [추정] ACL rules of the two accounts. The design only names the accounts.
+bp_redis_user_rules: "~* &* +@all"
+bp_redis_admin_rules: "~* &* +@all"
+bp_redis_is_replica: "{{ ((bp_positions | default({})).redis | default('master')) == 'replica' }}"
+bp_redis_files: >-
+  {{ ([{'name': 'redis.conf', 'service': bp_redis_service, 'port': bp_redis_port},
+       {'name': 'redis.acl', 'service': bp_redis_service, 'port': bp_redis_port}] if 'redis' in bp_roles else [])
+     + ([{'name': 'sentinel.conf', 'service': bp_redis_sentinel_service, 'port': bp_redis_sentinel_port},
+         {'name': 'sentinel.acl', 'service': bp_redis_sentinel_service, 'port': bp_redis_sentinel_port}]
+        if 'sentinel' in bp_roles else []) }}

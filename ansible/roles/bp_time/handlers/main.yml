@@ -1,3 +1,5 @@
 ---
-# F20 bp_time handlers (stage 2).
-[]
+- name: Restart chronyd
+  ansible.builtin.systemd:
+    name: "{{ bp_time_service }}"
+    state: restarted

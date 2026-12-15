@@ -1,0 +1,16 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Read the fake profile store
+      ansible.builtin.slurp:
+        src: /var/lib/fake-nmcli.json
+      register: bp_network_mol_store
+
+    - name: Check the profile
+      ansible.builtin.assert:
+        that:
+          - (bp_network_mol_store.content | b64decode | from_json)['bp-eth0']['ipv4.addresses'] == '10.0.6.11/24'
+          - (bp_network_mol_store.content | b64decode | from_json)['bp-eth0']['ipv4.gateway'] == '10.0.6.1'
+          - (bp_network_mol_store.content | b64decode | from_json)['bp-eth0']['ipv4.dns'] == '10.0.6.2'

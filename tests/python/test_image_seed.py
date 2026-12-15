@@ -144,3 +144,40 @@ def test_iso_is_created_under_umask_077(fake_tool: Path, tmp_path: Path) -> None
     finally:
         os.umask(before)
     assert seen.read_text(encoding="utf-8") == "0o77"
+
+
+def _load_cli():
+    loader = importlib.machinery.SourceFileLoader("make_seed_iso2", str(ROOT / "tools" / "make-seed-iso"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def test_passphrase_file_reaches_seed_reader(tmp_path: Path, fake_tool: Path, capsys: pytest.CaptureFixture) -> None:
+    from bpdeploy.inputs import SEED_PASSPHRASE_FILE, read_seed_dir
+
+    sys.path.insert(0, str(ROOT))
+    answer, _ = write_inputs(tmp_path, ["bp-aio"])
+    pw = tmp_path / "pw.txt"
+    pw.write_text("사이트-암호문구-xyz\n", encoding="utf-8")
+    assert seed_iso.PASSPHRASE_FILE == SEED_PASSPHRASE_FILE
+    assert _load_cli().main([str(answer), "--passphrase-file", str(pw), "--out", str(tmp_path / "o")]) == 0
+    captured = capsys.readouterr()
+    assert "사이트-암호문구-xyz" not in captured.out + captured.err
+    call = calls(fake_tool)[0]
+    assert "-iso-level" in call["argv"]
+    assert "사이트-암호문구-xyz" not in " ".join(call["argv"])
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    for fname, content in call["files"].items():
+        (stage / fname).write_text(content, encoding="utf-8")
+    data = read_seed_dir(stage)
+    assert data.passphrase == "사이트-암호문구-xyz"
+
+
+def test_cli_needs_secrets_or_passphrase(tmp_path: Path, fake_tool: Path) -> None:
+    answer, _ = write_inputs(tmp_path, ["bp-aio"])
+    assert _load_cli().main([str(answer), "--out", str(tmp_path / "o")]) == 3
+    missing = str(tmp_path / "none")
+    assert _load_cli().main([str(answer), "--passphrase-file", missing, "--out", str(tmp_path / "o")]) == 2

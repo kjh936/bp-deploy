@@ -1,3 +1,14 @@
 ---
-# F70 bp_elastic defaults. Put [추정] values here so they can change without code edits.
-{}
+# F70 bp_elastic defaults. Source: design F70 (optional role), catalog/roles.yaml elastic.
+bp_elastic_catalog_file: "{{ (bp_catalog_dir | default('/opt/bp-deploy/catalog')) ~ '/roles.yaml' }}"
+bp_elastic_catalog: "{{ lookup('ansible.builtin.file', bp_elastic_catalog_file) | from_yaml }}"
+bp_elastic_conf: "{{ bp_elastic_catalog.roles.elastic.configs[0] }}"
+bp_elastic_service: "{{ bp_elastic_catalog.roles.elastic.services[0] }}"
+bp_elastic_group: elasticsearch
+# TODO(BP 확인) [추정] the design names only the file. Elasticsearch settings below are standard keys with guessed values.
+bp_elastic_cluster_name: "bp-{{ bp_cluster_name }}"
+bp_elastic_http_port: 9200
+bp_elastic_data_path: /var/lib/elasticsearch
+bp_elastic_log_path: /var/log/elasticsearch
+bp_elastic_discovery_type: single-node
+bp_elastic_security_enabled: false

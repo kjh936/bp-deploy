@@ -1,3 +1,14 @@
 ---
-# F90 bp_finalize defaults. Put [추정] values here so they can change without code edits.
-{}
+# F90 bp_finalize defaults. Source: design F90, "single 모드는 F90 후 재부팅되면 bp-cluster-join-local.service ...".
+bp_finalize_firstboot_unit: bp-firstboot.service
+bp_finalize_join_local_unit: bp-cluster-join-local.service
+bp_finalize_state_dir: /var/lib/bp-deploy/state
+bp_finalize_marker_dir: /var/lib/bp-deploy/markers
+# Old banner file (D-47): F90 only deletes it now; the console text is the bp_state callback's /etc/issue block.
+bp_finalize_banner: /etc/issue.d/50-bp-deploy.issue
+# Reboot at the end (design F90). Molecule and dry runs set this to false.
+bp_finalize_reboot: true
+# The reboot is scheduled a few seconds ahead so that ansible-playbook can finish and the bp_state callback can write F90.json.
+bp_finalize_reboot_delay: 15
+bp_finalize_reboot_marker: "{{ bp_finalize_marker_dir }}/F90.reboot-scheduled"
+bp_finalize_reboot_unit: bp-firstboot-reboot

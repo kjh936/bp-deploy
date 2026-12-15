@@ -1,3 +1,16 @@
 ---
-# F20 bp_time defaults. Put [추정] values here so they can change without code edits.
-{}
+# F20 bp_time defaults. Source: design F20, "재시도와 대기" (chrony 10 s interval, 5 min).
+bp_time_catalog_file: "{{ (bp_catalog_dir | default('/opt/bp-deploy/catalog')) ~ '/roles.yaml' }}"
+bp_time_catalog: "{{ lookup('ansible.builtin.file', bp_time_catalog_file) | from_yaml }}"
+bp_time_chrony_conf: /etc/chrony.conf
+bp_time_service: chronyd
+bp_time_sync_retries: 30
+bp_time_sync_delay: 10
+# [추정] chrony options not given by the design (the OL9 stock values).
+bp_time_chrony_options:
+  - driftfile /var/lib/chrony/drift
+  - makestep 1.0 3
+  - rtcsync
+  - keyfile /etc/chrony.keys
+  - leapsectz right/UTC
+  - logdir /var/log/chrony

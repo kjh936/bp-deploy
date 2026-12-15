@@ -1,0 +1,11 @@
+---
+# J30 bp_join_redis_ha defaults (design J30: check only, no restart).
+bp_join_redis_ha_catalog_dir: "{{ bp_catalog_dir | default(playbook_dir ~ '/../../catalog') }}"
+bp_join_redis_ha_catalog: "{{ lookup('ansible.builtin.file', bp_join_redis_ha_catalog_dir ~ '/roles.yaml') | from_yaml }}"
+bp_join_redis_ha_port: "{{ bp_join_redis_ha_catalog.roles.redis.wait_ports[0] }}"
+bp_join_redis_ha_sentinel_port: "{{ bp_join_redis_ha_catalog.roles.sentinel.wait_ports[0] }}"
+bp_join_redis_ha_cli: redis-cli
+# The ACL user used for the checks. The password goes in through REDISCLI_AUTH, never on the command line.
+# TODO(BP 확인) which ACL user the Sentinel accepts (docs/open-items.md); the admin user is used for both.
+bp_join_redis_ha_user: "{{ bp_secrets.redis.admin_username }}"
+bp_join_redis_ha_password: "{{ bp_secrets.redis.admin_password }}"

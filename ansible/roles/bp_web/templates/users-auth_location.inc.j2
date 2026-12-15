@@ -1,0 +1,6 @@
+# Managed by bp-deploy (F65 web). TODO(BP 확인) [추정] the Users Auth URL prefix.
+location /users-auth/ {
+    proxy_pass http://bp_users_auth/;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}

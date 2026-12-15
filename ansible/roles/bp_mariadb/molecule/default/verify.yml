@@ -1,0 +1,26 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Read server.cnf
+      ansible.builtin.slurp:
+        src: /etc/my.cnf.d/server.cnf
+      register: bp_mariadb_mol_cnf
+
+    - name: Read the fake database state
+      ansible.builtin.slurp:
+        src: /var/lib/fake-mysql.json
+      register: bp_mariadb_mol_state
+
+    - name: Check
+      ansible.builtin.assert:
+        that:
+          - (bp_mariadb_mol_cnf.content | b64decode) is search('server-id = 11')
+          - (bp_mariadb_mol_cnf.content | b64decode) is search('read_only = 0')
+          - (bp_mariadb_mol_cnf.content | b64decode) is search('innodb_buffer_pool_size = 1G')
+          - (bp_mariadb_mol_cnf.content | b64decode) is search('replicate-ignore-table = sp_config.data_availability')
+          - (bp_mariadb_mol_cnf.content | b64decode) is not search('log-bin')
+          - (bp_mariadb_mol_state.content | b64decode | from_json).users.keys() | sort == ['readerwriter', 'replicator', 'root', 'super']
+          - "'test' not in (bp_mariadb_mol_state.content | b64decode | from_json).dbs"
+          - (bp_mariadb_mol_state.content | b64decode | from_json).tz > 0

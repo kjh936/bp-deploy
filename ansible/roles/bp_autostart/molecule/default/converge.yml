@@ -1,0 +1,8 @@
+---
+- name: Converge a host that has the config-server role but no web role
+  hosts: all
+  gather_facts: false
+  roles:
+    - role: bp_autostart
+      vars:
+        bp_roles: [base, config-server]  # noqa: var-naming[no-role-prefix]

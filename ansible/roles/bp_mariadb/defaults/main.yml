@@ -1,3 +1,42 @@
 ---
-# F45 bp_mariadb defaults. Put [추정] values here so they can change without code edits.
-{}
+# F45 bp_mariadb defaults. Source: design F45, catalog/roles.yaml config-db, "개발기 1대 올인원".
+bp_mariadb_catalog_file: "{{ (bp_catalog_dir | default('/opt/bp-deploy/catalog')) ~ '/roles.yaml' }}"
+bp_mariadb_catalog: "{{ lookup('ansible.builtin.file', bp_mariadb_catalog_file) | from_yaml }}"
+bp_mariadb_service: "{{ bp_mariadb_catalog.roles['config-db'].services[0] }}"
+bp_mariadb_port: "{{ bp_mariadb_catalog.roles['config-db'].wait_ports[0] }}"
+bp_mariadb_datadir: "{{ bp_mariadb_catalog.data_paths.mysql }}"
+bp_mariadb_port_wait: "{{ bp_mariadb_catalog.port_wait }}"
+bp_mariadb_conf: /etc/my.cnf.d/server.cnf
+bp_mariadb_system_user: mysql
+bp_mariadb_install_db: mariadb-install-db
+bp_mariadb_tzinfo_command: mariadb-tzinfo-to-sql
+bp_mariadb_zoneinfo: /usr/share/zoneinfo
+bp_mariadb_tz_sql: /var/lib/bp-deploy/mariadb-tz.sql
+# [추정] MariaDB 10.6 on OL9 keeps the socket in the data directory.
+bp_mariadb_socket: "{{ bp_mariadb_datadir }}/mysql.sock"
+bp_mariadb_login_host: 127.0.0.1
+# "innodb_buffer_pool_size 1G (single), guide value 4G (ha)"
+bp_mariadb_buffer_pool_size: "{{ '1G' if bp_mode == 'single' else '4G' }}"
+# read_only: single 0; ha config-db 1 on both (Config Server lifts it on the elected master);
+# [추정] reporting-db only: master 0, slave 1.
+bp_mariadb_read_only: >-
+  {{ 0 if bp_mode == 'single'
+     else (1 if 'config-db' in bp_roles
+           else (1 if (bp_positions | default({}))['reporting-db'] | default('master') == 'slave' else 0)) }}
+bp_mariadb_binlog: "{{ bp_mode != 'single' }}"
+# [추정] other server.cnf values (MariaDB 10.6). Add keys here without touching the template.
+bp_mariadb_options:
+  character-set-server: utf8
+  collation-server: utf8_general_ci
+  max_connections: "1000"
+  skip-name-resolve: ""
+bp_mariadb_binlog_options:
+  log-bin: mysql-bin
+  binlog_format: MIXED
+  expire_logs_days: "7"
+# TODO(BP 확인) [추정] account privileges "가이드 권한 그대로": the guide text is not in the design.
+bp_mariadb_users:
+  - {name: super, host: "%", password_key: super_password, priv: "*.*:ALL,GRANT"}
+  - {name: readerwriter, host: "%", password_key: readerwriter_password,
+     priv: "*.*:SELECT,INSERT,UPDATE,DELETE,CREATE,DROP,INDEX,ALTER,CREATE TEMPORARY TABLES,LOCK TABLES,EXECUTE"}
+  - {name: replicator, host: "%", password_key: replicator_password, priv: "*.*:REPLICATION SLAVE,REPLICATION CLIENT"}

@@ -1,4 +1,60 @@
 ---
-# F60 bp_users_auth: tasks are implemented in stage 2 (ansible-firstboot).
-# Variables: docs/contracts/inventory.md
-[]
+# F60 users-auth: users-auth.cfg and the key pair. The service is started by J40, not here.
+- name: Create the configuration directory
+  ansible.builtin.file:
+    path: "{{ bp_users_auth_cfg | dirname }}"
+    state: directory
+    owner: "{{ bp_users_auth_owner }}"
+    group: "{{ bp_users_auth_group }}"
+    mode: "0755"
+  tags: [F60]
+
+- name: Write users-auth.cfg
+  ansible.builtin.template:
+    src: users-auth.cfg.j2
+    dest: "{{ bp_users_auth_cfg }}"
+    owner: "{{ bp_users_auth_owner }}"
+    group: "{{ bp_users_auth_group }}"
+    mode: "{{ bp_users_auth_cfg_mode }}"
+    backup: true
+  no_log: true
+  tags: [F60]
+
+- name: Write the key files when the secrets contain them (the passphrase path leaves them to J40)
+  ansible.builtin.copy:
+    content: "{{ item.content | trim }}\n"
+    dest: "{{ item.dest }}"
+    owner: "{{ bp_users_auth_owner }}"
+    group: "{{ bp_users_auth_group }}"
+    mode: "{{ bp_users_auth_key_mode }}"
+  loop:
+    - {content: "{{ bp_secrets.users_auth.private_key_pem | default('') }}", dest: "{{ bp_users_auth_private_key }}"}
+    - {content: "{{ bp_secrets.users_auth.public_key_pem | default('') }}", dest: "{{ bp_users_auth_public_key }}"}
+  loop_control:
+    label: "{{ item.dest }}"
+  no_log: true
+  when: item.content | trim | length > 0
+  tags: [F60]
+
+- name: Check the files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ bp_users_auth_cfg }}"
+    - "{{ bp_users_auth_private_key }}"
+    - "{{ bp_users_auth_public_key }}"
+  register: bp_users_auth_files
+  tags: [F60]
+
+- name: Check that the configuration exists and the keys are right when present
+  ansible.builtin.assert:
+    that:
+      - bp_users_auth_files.results[0].stat.exists
+      - not bp_users_auth_files.results[1].stat.exists or bp_users_auth_files.results[1].stat.mode == bp_users_auth_key_mode
+      - not bp_users_auth_files.results[2].stat.exists or bp_users_auth_files.results[2].stat.mode == bp_users_auth_key_mode
+    quiet: true
+    fail_msg: |-
+      무엇이: users-auth.cfg가 없거나 키 파일의 권한이 {{ bp_users_auth_key_mode }}이(가) 아닙니다.
+      왜: 설정 파일 또는 키 파일 쓰기가 끝나지 않았습니다.
+      다음 할 일: '{{ bp_users_auth_cfg }}'를 확인한 뒤 'bp-firstboot --rerun F60'을 실행하세요.
+  tags: [F60]

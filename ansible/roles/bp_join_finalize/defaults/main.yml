@@ -1,0 +1,5 @@
+---
+# J90 bp_join_finalize defaults (docs/contracts/state.md section 4: cluster-release.json).
+bp_join_finalize_release_file: /etc/bp-deploy/cluster-release.json
+bp_join_finalize_image_release_file: /etc/bp-image-release
+bp_join_finalize_recorded_by: cluster-join

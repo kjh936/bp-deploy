@@ -1,0 +1,14 @@
+---
+# J60 bp_join_web_start defaults (design J60).
+bp_join_web_start_catalog_dir: "{{ bp_catalog_dir | default(playbook_dir ~ '/../../catalog') }}"
+bp_join_web_start_catalog: "{{ lookup('ansible.builtin.file', bp_join_web_start_catalog_dir ~ '/roles.yaml') | from_yaml }}"
+bp_join_web_start_nginx_unit: "{{ bp_join_web_start_catalog.roles.web.services[0] }}"
+bp_join_web_start_keepalived_unit: "{{ bp_join_web_start_catalog.roles.vrrp.services[0] }}"
+bp_join_web_start_port_wait: "{{ bp_join_web_start_catalog.port_wait }}"
+bp_join_web_start_https_port: 443
+bp_join_web_start_path: /agentdesktop
+# Any of these means "the web server answers" (login redirect or login required).
+bp_join_web_start_ok_status: [200, 301, 302, 303, 307, 308, 401, 403]
+bp_join_web_start_ip: /usr/sbin/ip
+# Address used for the check: the VIP, else the first web host (single mode).
+bp_join_web_start_target: "{{ bp_vip.address if bp_vip is mapping else hostvars[bp_web_hosts[0]].bp_ip }}"

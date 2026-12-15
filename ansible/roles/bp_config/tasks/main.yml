@@ -1,4 +1,100 @@
 ---
-# F40 bp_config: tasks are implemented in stage 2 (ansible-firstboot).
-# Variables: docs/contracts/inventory.md
-[]
+# F40 bp-config: Configuration.cfg, cfgserver.cfg, webservers.cfg, server.pem.
+- name: Create the BP configuration directory
+  ansible.builtin.file:
+    path: "{{ bp_config_dir }}"
+    state: directory
+    owner: "{{ bp_config_owner }}"
+    group: "{{ bp_config_group }}"
+    mode: "0755"
+  tags: [F40]
+
+- name: Write Configuration.cfg
+  ansible.builtin.template:
+    src: Configuration.cfg.j2
+    dest: "{{ bp_config_dir }}/Configuration.cfg"
+    owner: "{{ bp_config_owner }}"
+    group: "{{ bp_config_group }}"
+    mode: "{{ bp_config_mode }}"
+    backup: true
+  tags: [F40]
+
+- name: Write cfgserver.cfg
+  ansible.builtin.template:
+    src: cfgserver.cfg.j2
+    dest: "{{ bp_config_dir }}/cfgserver.cfg"
+    owner: "{{ bp_config_owner }}"
+    group: "{{ bp_config_group }}"
+    mode: "{{ bp_config_mode }}"
+    backup: true
+  no_log: true
+  tags: [F40]
+
+- name: Write webservers.cfg
+  ansible.builtin.template:
+    src: webservers.cfg.j2
+    dest: "{{ bp_config_dir }}/webservers.cfg"
+    owner: "{{ bp_config_owner }}"
+    group: "{{ bp_config_group }}"
+    mode: "{{ bp_config_mode }}"
+    backup: true
+  tags: [F40]
+
+- name: Write server.pem from the secrets
+  ansible.builtin.copy:
+    content: "{{ bp_secrets.tls.server_pem | trim }}\n"
+    dest: "{{ bp_config_dir }}/server.pem"
+    owner: "{{ bp_config_owner }}"
+    group: "{{ bp_config_group }}"
+    mode: "{{ bp_config_pem_mode }}"
+    backup: true
+  no_log: true
+  when: bp_secrets.tls.server_pem | default('') | trim | length > 0
+  tags: [F40]
+
+- name: Create a temporary self-signed server.pem (J40 replaces it with the shared certificate)
+  ansible.builtin.shell:
+    cmd: |
+      set -e
+      umask 077
+      tmp=$(mktemp -d)
+      trap 'rm -rf "$tmp"' EXIT
+      openssl req -x509 -newkey rsa:{{ bp_config_selfsigned_bits }} -nodes -days {{ bp_config_selfsigned_days }} \
+        -subj "/CN={{ bp_public_hostname }}" -keyout "$tmp/key.pem" -out "$tmp/cert.pem"
+      cat "$tmp/key.pem" "$tmp/cert.pem" > "{{ bp_config_dir }}/server.pem"
+      chown {{ bp_config_owner }}:{{ bp_config_group }} "{{ bp_config_dir }}/server.pem"
+      chmod {{ bp_config_pem_mode }} "{{ bp_config_dir }}/server.pem"
+    creates: "{{ bp_config_dir }}/server.pem"
+    executable: /bin/bash
+  when: bp_secrets.tls.server_pem | default('') | trim | length == 0
+  tags: [F40]
+
+- name: Read the written files
+  ansible.builtin.stat:
+    path: "{{ bp_config_dir }}/{{ item }}"
+    get_checksum: true
+  loop: [Configuration.cfg, cfgserver.cfg, webservers.cfg, server.pem]
+  register: bp_config_files
+  tags: [F40]
+
+- name: Read Configuration.cfg
+  ansible.builtin.slurp:
+    src: "{{ bp_config_dir }}/Configuration.cfg"
+  register: bp_config_cfg_content
+  tags: [F40]
+
+- name: Check the files
+  ansible.builtin.assert:
+    that:
+      - bp_config_files.results | selectattr('stat.exists') | list | length == 4
+      - bp_config_files.results | selectattr('stat.size', 'gt', 0) | list | length == 4
+      - (bp_config_files.results | last).stat.mode == bp_config_pem_mode
+      - >-
+        (bp_config_cfg_content.content | b64decode | regex_findall('(?m)^' ~ bp_config_keys.config_server ~ '[.]')) | length
+        == bp_config_servers | length
+    quiet: true
+    fail_msg: |-
+      무엇이: /etc/servicepattern 설정 파일 4개 중 일부가 없거나 비어 있습니다.
+      왜: 템플릿 렌더링이나 server.pem 생성이 실패했습니다.
+      다음 할 일: 'ls -l {{ bp_config_dir }}'로 파일을 확인한 뒤 'bp-firstboot --rerun F40'을 실행하세요.
+  tags: [F40]

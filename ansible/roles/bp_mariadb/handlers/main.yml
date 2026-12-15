@@ -1,3 +1,5 @@
 ---
-# F45 bp_mariadb handlers (stage 2).
-[]
+- name: Restart mariadb
+  ansible.builtin.systemd:
+    name: "{{ bp_mariadb_service }}"
+    state: restarted

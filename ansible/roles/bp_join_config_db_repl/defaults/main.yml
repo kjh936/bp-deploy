@@ -1,0 +1,22 @@
+---
+# J10 bp_join_config_db_repl defaults (design "cluster-join 단계" J10, "재시도와 대기").
+bp_join_config_db_repl_catalog_dir: "{{ bp_catalog_dir | default(playbook_dir ~ '/../../catalog') }}"
+bp_join_config_db_repl_catalog: "{{ lookup('ansible.builtin.file', bp_join_config_db_repl_catalog_dir ~ '/roles.yaml') | from_yaml }}"
+# Units stopped before the dump (guide: stop Config Server and Portal). Names come from catalog/roles.yaml.
+# TODO(BP 확인) BP systemd unit names (docs/open-items.md OI-04)
+bp_join_config_db_repl_config_server_unit: "{{ bp_join_config_db_repl_catalog.roles['config-server'].bp_autostart[0] }}"
+bp_join_config_db_repl_portal_unit: "{{ bp_join_config_db_repl_catalog.roles['web'].bp_autostart[0] }}"
+# MariaDB client access on the DB hosts. The root password goes into a 0600 option file, never onto a command line.
+# TODO(BP 확인) socket file name mysql.sock is the MariaDB default; the directory is catalog data_paths.mysql.
+bp_join_config_db_repl_socket: "{{ bp_join_config_db_repl_catalog.data_paths.mysql }}/mysql.sock"
+bp_join_config_db_repl_user: root
+bp_join_config_db_repl_replicator: replicator
+bp_join_config_db_repl_databases: [sp_config, sp_reporting]
+bp_join_config_db_repl_mysqldump: mysqldump
+bp_join_config_db_repl_mysql: mysql
+# Guide SQL for the slave (design J10). TODO(BP 확인) exact statement (docs/open-items.md)
+bp_join_config_db_repl_slave_state_sql: >-
+  UPDATE sp_config.data_availability SET STATE='SLAVE', DATE_MASTER='2011-01-01 00:00:00'
+# Seconds_Behind_Master must not be NULL: 5 s apart, 300 s at most (61 attempts = 60 waits).
+bp_join_config_db_repl_lag_retries: 61
+bp_join_config_db_repl_lag_delay: 5

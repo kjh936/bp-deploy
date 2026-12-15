@@ -1,0 +1,6 @@
+# Managed by bp-deploy (F65 web). Users Auth servers (port {{ bp_web_users_auth_port }}).
+upstream bp_users_auth {
+{% for host in bp_users_auth_hosts %}
+    server {{ host }}:{{ bp_web_users_auth_port }};
+{% endfor %}
+}

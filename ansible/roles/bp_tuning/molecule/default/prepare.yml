@@ -1,0 +1,17 @@
+---
+- name: Prepare
+  ansible.builtin.import_playbook: ../../../bp_identity/molecule/shared/prepare-common.yml
+
+- name: Create a harmless kernel parameter file
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Write 90-bp.conf with network-namespaced values only
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/90-bp.conf
+        mode: "0644"
+        content: |
+          # molecule: only per-container (network namespace) parameters, never host-global ones
+          net.ipv4.tcp_syn_retries = 2
+          net.ipv4.ip_local_reserved_ports = 45000-45500
+          net.ipv4.tcp_keepalive_time = 7000

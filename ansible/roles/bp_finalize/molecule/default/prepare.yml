@@ -1,0 +1,28 @@
+---
+- name: Prepare
+  ansible.builtin.import_playbook: ../../../bp_identity/molecule/shared/prepare-common.yml
+  vars:
+    bp_mol_fake_services:
+      - {name: bp-firstboot}
+      - {name: bp-cluster-join-local}
+
+- name: Enable the first-boot unit like the image does
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Create the banner directory
+      ansible.builtin.file:
+        path: /etc/issue.d
+        state: directory
+        mode: "0755"
+
+    - name: Leave an old banner file that F90 must delete
+      ansible.builtin.copy:
+        dest: /etc/issue.d/50-bp-deploy.issue
+        content: old banner
+        mode: "0644"
+
+    - name: Enable bp-firstboot
+      ansible.builtin.systemd:
+        name: bp-firstboot
+        enabled: true
