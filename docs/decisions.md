@@ -73,3 +73,7 @@
 - D-69 2026-12-15 [3단계 manager] 증설 서버는 `Server.template`(따라 할 카탈로그 슬롯, 기본 rtp3 → rtp1)을 가지고 시작 시 project.servers에 저장되어 status·retry·cleanup이 일반 슬롯처럼 다룸. 이미지 보관소 API가 아직 없어 증설 요청에 `image_path`를 두고 이미지 이름(`bp-<ver>-ol<os>-b<build>`)에서 BP 버전·빌드를 읽음.
 - D-70 2026-12-15 [3단계 manager] seed ISO 분리·삭제는 정리 모드 `seed_iso`로, cluster-join 시작 뒤에만(OI-47 해결). VMware vApp 속성의 암호문구와 `guestinfo.bp.site_passphrase`는 자동으로 지우지 않고 화면에서 안내.
 - D-71 2026-12-15 [3단계 manager] 이미지 제작 서버 경로는 상수 `REPO_DIR=/opt/bp-deploy`, `BUILD_DIR=/var/tmp/bp-image-build`. 빌드는 `systemd-run` 래퍼(`run-build.sh`)가 `packer build` 후 `export-qcow2`·`export-ova`를 돌리고, 단계 상태는 `bp_state` 콜백 로그 줄과 `##BP-STEP`/`##BP-DONE` 표식으로 읽음. [이어서 하기]는 Packer가 끝난 뒤면 B90만 다시.
+- D-72 2026-12-15 [3단계 lead, qa HIGH] 증설에서 V-23(사이트 지문)은 새 노드를 기존 지문과 비교하지 않고 **새 노드끼리만** 비교함 — 지문은 응답 파일 전체 해시라 호스트가 늘면 반드시 달라지고, 컨트롤러는 암호문구 없이 다시 계산할 수 없음(OI-48 해결). 대신 Python이 "새 응답 파일 − 대상 호스트 = 현재 응답 파일"을 확인해 기존 구성이 바뀌지 않았음을 보장.
+- D-73 2026-12-15 [3단계 lead, qa HIGH] cluster-join이 시작된 뒤 슬롯 정리는 증설 도중 실패한 새 VM(ledger `added_by: add_node`, `add_node_done` 아님)만 허용 — 설계서 "배포 실패 시 정리"(join 뒤에는 이어서 하기만). 배포 관리자와 `bp-deploy-client cleanup --slot` 모두 적용.
+- D-74 2026-12-15 [3단계 lead, qa LOW] `bp-deploy-client --passphrase-env`를 없앰 — ovftool argv에 암호문구가 펼쳐져 프로세스 목록에 보임(CLAUDE.md 규칙 3). 암호문구는 seed ISO `site-passphrase`나 마법사 입력으로만. D-59의 해당 부분을 대체.
+- D-75 2026-12-15 [3단계 lead, qa MED] V-27 허용 역할은 Python(`validate_add_node`), 배포 관리자, playbook 모두 `base` + catalog `host_assignable_roles` 하나로 통일하고, 증설 대상은 현재 응답 파일에 없는 새 호스트이며 컨트롤러와 같은 클러스터여야 함(V-27).

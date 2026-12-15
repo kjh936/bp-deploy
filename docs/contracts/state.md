@@ -185,7 +185,8 @@
       "location": "pool:default / datastore1",
       "slot": "db1",
       "created_at": "2026-12-14T13:05:00+09:00",
-      "state": "created"
+      "state": "created",
+      "added_by": "deploy"
     }
   ]
 }
@@ -196,7 +197,10 @@
 | `kind` | str | `vm` \| `disk` \| `seed_iso` \| `image` \| `drs_rule` |
 | `ref` | str | 하이퍼바이저가 준 고유 ID. **삭제는 이름이 아니라 `ref`로 대상을 찾습니다**(이름이 같은 남의 VM 보호, T-23) |
 | `state` | str | `creating` \| `created` \| `deleted` \| `delete_failed` |
-| `cluster_join_started` | bool | true가 되면 "이번 배포 전체 정리"를 막습니다 |
+| `cluster_join_started` | bool | true가 되면 "이번 배포 전체 정리"와 슬롯 정리(`recreate_vm`, `cleanup --slot`)를 막습니다. 예외: `added_by: add_node`이고 `add_node_done`이 아닌 자원(증설 도중 실패한 새 VM)만 슬롯 정리 가능. `seed_iso` 정리는 이때부터 허용 |
+| `added_by` | str (선택) | `deploy`(기본, 없으면 이것) \| `add_node` (증설 작업이 만든 자원) |
+| `add_node_done` | bool (선택) | `added_by: add_node` 자원의 증설(`bp-cluster-join --add-node`)이 끝나면 true |
+| `instance_uuid` | str (선택) | VMware VM의 `config.instanceUuid`. 삭제 전에 `ref`와 함께 일치를 확인(moref 재사용 방지) |
 
 - 자원을 만들기 **직전**에 `state: "creating"`으로 먼저 적고, 성공하면 `created`로 바꿉니다. 만드는 도중 exe가 꺼져도 흔적이 남게 하기 위해서입니다.
 - 이미 있던 이미지를 재사용하면 기록하지 않습니다.

@@ -176,7 +176,7 @@
 | POST | `/api/deploy/vms/{slot}/retry` | | 202 Job(`vm_retry`): 실패 단계부터 이어서 하기 |
 | GET | `/api/deploy/ledger` | | `deploy-ledger.json` 내용 (`state.md` 6절) |
 | POST | `/api/deploy/cleanup/preview` | `{"mode": "recreate_vm"\|"all"\|"seed_iso", "slot": str \| null}` | `{"confirm_id", "resources": [ledger 항목]}`. 지울 목록 |
-| POST | `/api/deploy/cleanup` | `{"confirm_id"}` | 202 Job(`cleanup`). preview로 받은 목록만 지움. `cluster_join_started`면 `mode: all`은 409 |
+| POST | `/api/deploy/cleanup` | `{"confirm_id"}` | 202 Job(`cleanup`). preview로 받은 목록만 지움. `cluster_join_started`면 `mode: all`은 409, `recreate_vm`은 증설 도중 실패한 새 VM(`added_by: add_node`, `add_node_done` 아님)만 허용하고 그 밖은 409 `join_started` |
 
 **VmStatus**: `{"slot", "hostname", "stage": "pending"\|"disk"\|"power_on"\|"firstboot"\|"done"\|"failed", "firstboot": bp-status --json 출력 | null, "error": {...} | null}`. 단계 상태는 `state.md` 3절 `bp-status --json`을 SSH로 읽어 채웁니다. first-boot 전에는 하이퍼바이저 정보(KVM `virsh domifaddr`, VMware Tools 상태)로 `stage`만 채웁니다.
 

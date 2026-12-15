@@ -66,7 +66,7 @@
 - [x] OI-45 (해결: `bp_add_nodes` 실행 변수, inventory.md 5-1) add-node.yml(3단계)에 증설 대상 노드 목록 변수(`bp_add_nodes` 등)가 계약에 없음
 - [ ] OI-46 도구 자체 경로·이름(`/var/lib/bp-deploy/markers`, `/var/lib/bp-deploy/generated`, `virt-install --os-variant generic`)을 설계서에 적을지
 - [x] OI-47 (해결: 정리 모드 `seed_iso`, D-70. VMware vApp·guestinfo 암호문구 자동 삭제는 미구현 → OI-55) 배포 관리자가 KVM seed ISO(암호문구 평문 `site-passphrase` 포함, D-43)를 cluster-join(J90) 뒤 자동으로 분리·삭제하지 않음 — 3단계 정리 기능에서 구현. 그전까지 T-06 절차의 수동 분리·삭제
-- [ ] OI-48 증설로 응답 파일에 호스트가 늘면 사이트 지문이 바뀌어 새 VM과 기존 노드의 지문이 다름(V-23). 컨트롤러는 암호문구 없이 다시 계산할 수 없음 — 새 노드끼리만 비교할지 결정 필요(D-58)
+- [x] OI-48 (해결: D-72) 증설로 응답 파일에 호스트가 늘면 사이트 지문이 바뀌어 새 VM과 기존 노드의 지문이 다름(V-23). 컨트롤러는 암호문구 없이 다시 계산할 수 없음 — 새 노드끼리만 비교할지 결정 필요(D-58)
 - [ ] OI-49 add-node 중 기존 노드 하나가 SSH 불가면 종료 4로 멈춤 — V-23처럼 `[E6]`로 묶을지
 - [ ] OI-50 `web`, `vrrp`, `users-auth`를 증설할 수 있는지 BP 확인(D-62)
 - [ ] OI-51 ovftool이 명령마다 vCenter 비밀번호를 물음(30대 = 30번). 자격 증명 재사용 방법 확인. cmd.exe 명령 길이 8191자 제한 때문에 30대 v2는 sh·PowerShell 권장
