@@ -67,6 +67,10 @@ def preview(state: AppState, ledger: Ledger, mode: str, slot: str | None) -> dic
     """The list the person must confirm. Nothing is deleted here."""
     data = _need_ledger(ledger)
     _check_mode(mode, data, slot)
+    if mode == "recreate_vm" and slot:
+        from .joinguard import guard_slot
+
+        guard_slot(state, slot, deleting=True)  # an add-node server that is already in the cluster is never deleted
     live = [r for r in data["resources"] if r.get("state") in LIVE]
     if mode == "seed_iso":
         live = [r for r in live if r["kind"] == "seed_iso"]
@@ -91,6 +95,10 @@ def start(state: AppState, ledger: Ledger, confirm_id: str) -> Job:
         )  # fmt: skip
     data = _need_ledger(ledger)
     _check_mode(plan["mode"], data, plan.get("slot"))  # cluster-join may have started after the preview
+    if plan["mode"] == "recreate_vm" and plan.get("slot"):
+        from .joinguard import guard_slot
+
+        guard_slot(state, str(plan["slot"]), deleting=True)  # the server may have joined since the preview
     if any(j.kind in BUSY_KINDS and j.state in ACTIVE for j in state.jobs.list()):
         raise ManagerError(409, "job_running", "배포나 클러스터 작업이 진행 중이라 지울 수 없습니다.", "작업이 끝난 뒤 다시 시도하세요.")
     del state.cleanup_previews[confirm_id]

@@ -28,6 +28,18 @@
         placement: { host: f.host.value || null, cluster: f.host.value || null, datastore: f.ds.value || null, pool: f.ds.value || null, network: f.net.value || null },
       })),
     });
+    // 증설 포기 (D-80): 끝나지 않은 새 서버를 컨트롤러의 증설 대상에서 뺍니다. VM은 지우지 않습니다.
+    const abandonSlot = h("input", { placeholder: "포기할 새 서버의 슬롯 이름 예: rtp3" });
+    const abandonBox = h("div", { class: "card" },
+      h("p", { class: "hint" }, "증설이 중간에 멈춰 이 서버를 쓰지 않기로 했다면 여기서 포기합니다. 컨트롤러의 증설 대상에서 빼고 이 프로젝트의 서버 목록에서 지웁니다. 이미 클러스터에 들어간 서버는 포기할 수 없습니다. 만들어 둔 VM은 10단계의 [실패한 VM만 다시 만들기]에서 목록을 확인하고 지웁니다."),
+      field("슬롯", abandonSlot), " ",
+      h("button", { class: "secondary", onclick: () => guard(async () => {
+        const slot = abandonSlot.value.trim();
+        if (!slot) { say("포기할 슬롯 이름을 입력하세요."); return; }
+        if (!confirm(`${slot}의 증설을 포기합니다. 컨트롤러의 증설 대상 목록에서 빠지고 이 프로젝트의 서버 목록에서 지워집니다. VM은 지우지 않습니다. 계속합니까?`)) return;
+        const r = await api("POST", "/api/add-node/abandon", { slot });
+        say(`${r.hostname}의 증설을 포기했습니다. 만들어 둔 VM은 10단계에서 [실패한 VM만 다시 만들기]로 지우세요.`);
+      }) }, "증설 포기"));
     addRow();
     root.append(
       h("p", { class: "hint" }, "운영 중인 클러스터에 RTP 같은 서버를 더합니다. DB·Mongo·Redis·Config Server처럼 짝이 있는 역할은 증설할 수 없습니다(V-27). 컨트롤러의 cluster-release.json과 이미지의 BP 버전이 다르면 멈춥니다(V-32)."),
@@ -45,7 +57,7 @@
         if (!confirm("새 VM을 만들고 컨트롤러에서 bp-cluster-join --add-node를 실행합니다. 계속합니까?")) return;
         const r = await api("POST", "/api/add-node", body());
         window.BP.watch(r.job_id, info, logBox);
-      }) }, "증설 시작"), result, info, logBox);
+      }) }, "증설 시작"), result, info, logBox, abandonBox);
   }
 
   window.BP.tools.push({ id: "addnode", title: "증설", render: screen });

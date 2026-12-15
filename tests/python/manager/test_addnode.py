@@ -32,9 +32,15 @@ def image(tmp_path, name="bp-5.1.0-ol9.6-b05.qcow2"):
     return str(p)
 
 
-def controller(vms, release=RELEASE):
+def controller(vms, app, release=RELEASE):
+    """The controller VM: cluster-release.json and the answer.yaml it was deployed with."""
+    import yaml
+
     vm = vms.setdefault(ip_of("db1"), FakeVm())
     vm.up = True
+    project = app.state.bp.require_project()
+    if "/etc/bp-deploy/answer.yaml" not in vm.files:
+        vm.files["/etc/bp-deploy/answer.yaml"] = yaml.safe_dump(validation.build_answer(project), sort_keys=False, allow_unicode=True)
     if release is not None:
         vm.files["/etc/bp-deploy/cluster-release.json"] = json.dumps(release)
     return vm
@@ -52,7 +58,7 @@ def ids(res):
 
 def test_same_bp_version_other_build_is_a_warning_only(client, app, vms, ready, tmp_path):
     deploy(client, app)
-    controller(vms)
+    controller(vms, app)
     res = check(client, tmp_path)
     assert ("V-32", "WARN") in ids(res) and res["ok"] is True and res["can_add"] is True
     assert res["release"]["bp_version"] == "5.1.0" and res["image"] == {
@@ -63,13 +69,13 @@ def test_same_bp_version_other_build_is_a_warning_only(client, app, vms, ready, 
 
 def test_same_build_is_quiet(client, app, vms, ready, tmp_path):
     deploy(client, app)
-    controller(vms)
+    controller(vms, app)
     assert not [f for f in check(client, tmp_path, "bp-5.1.0-ol9.6-b03.qcow2")["findings"] if f["id"] == "V-32"]
 
 
 def test_t24_other_bp_version_stops_and_v31_shows(client, app, vms, farm, ready, tmp_path):
     deploy(client, app)
-    controller(vms)
+    controller(vms, app)
     res = check(client, tmp_path, "bp-5.2.0-ol9.6-b01.qcow2")
     assert ("V-32", "ERROR") in ids(res) and res["ok"] is False and res["can_add"] is False
     assert ("V-31", "WARN") in ids(res)  # db1 and db2 sit on the same KVM host in this fixture
@@ -80,14 +86,14 @@ def test_t24_other_bp_version_stops_and_v31_shows(client, app, vms, farm, ready,
 
 def test_missing_release_file_is_an_error(client, app, vms, ready, tmp_path):
     deploy(client, app)
-    controller(vms, release=None)
+    controller(vms, app, release=None)
     res = check(client, tmp_path)
     assert ("V-32", "ERROR") in ids(res) and "record-release" in json.dumps(res["findings"], ensure_ascii=False)
 
 
 def test_paired_role_cannot_be_added_v27(client, app, vms, ready, tmp_path):
     deploy(client, app)
-    controller(vms)
+    controller(vms, app)
     res = check(client, tmp_path, servers=[new_server("db3", template="db2")])
     assert ("V-27", "ERROR") in ids(res) and res["ok"] is False
     cfg = check(client, tmp_path, servers=[new_server("app3", template="app2")])
@@ -97,7 +103,7 @@ def test_paired_role_cannot_be_added_v27(client, app, vms, ready, tmp_path):
 
 def test_input_errors(client, app, vms, ready, tmp_path):
     deploy(client, app)
-    controller(vms)
+    controller(vms, app)
     body = {"image_path": image(tmp_path), "servers": [new_server("rtp1")]}  # slot already used
     assert client.post("/api/add-node/check", json=body).json()["error"]["code"] == "bad_new_server"
     body["servers"] = [new_server("zzz9", template=None)]
@@ -114,7 +120,7 @@ def test_add_node_creates_vm_waits_for_firstboot_then_joins_on_controller(client
 
     deploy(client, app)
     all_done(vms, client)
-    ctl = controller(vms)
+    ctl = controller(vms, app)
     app.state.bp.join_poll_interval = 0
     new_ip = new_server()["ip"]
     newvm = vms.setdefault(new_ip, FakeVm())
@@ -149,7 +155,7 @@ def test_add_node_failure_exit_code_is_reported(client, app, vms, farm, ready, t
 
     deploy(client, app)
     all_done(vms, client)
-    ctl = controller(vms)
+    ctl = controller(vms, app)
     ctl.join_rc = 2
     app.state.bp.join_poll_interval = 0
     nv = vms.setdefault(new_server()["ip"], FakeVm())
@@ -164,7 +170,7 @@ def test_failed_firstboot_of_new_vm_stops_the_wait(client, app, vms, farm, ready
 
     deploy(client, app)
     all_done(vms, client)
-    controller(vms)
+    controller(vms, app)
     app.state.bp.join_poll_interval = 0
     nv = vms.setdefault(new_server()["ip"], FakeVm())
     nv.up = True

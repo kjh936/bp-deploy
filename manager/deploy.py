@@ -150,6 +150,10 @@ class DeployService:
                 409, "cluster_join_started", "클러스터 구성이 시작되어 VM 단위 재시도를 할 수 없습니다.",
                 "11단계에서 실패 단계부터 [이어서 하기]를 쓰세요. 증설 도중 실패한 새 서버는 증설 화면에서 다시 시작합니다.",
             )  # fmt: skip
+        if scoped and any(r.get("added_by") == "add_node" for r in mine):
+            from .joinguard import guard_slot
+
+            guard_slot(self.state, slot, deleting=False)  # D-79: never retry a server that is already in the cluster
         added_by = "add_node" if scoped and data.get("cluster_join_started") else "deploy"
         vm_made = any(r["kind"] == "vm" and r.get("state") == "created" for r in mine)
         if not vm_made:

@@ -26,3 +26,12 @@ def add_node_check(body: AddNodeIn, request: Request) -> dict:
 @router.post("/add-node", status_code=202)
 def add_node(body: AddNodeIn, request: Request) -> dict:
     return {"job_id": AddNodeService(st(request)).start(body.image_id, body.image_path, body.servers).id}
+
+
+class AbandonIn(BaseModel):
+    slot: str
+
+
+@router.post("/add-node/abandon")
+def add_node_abandon(body: AbandonIn, request: Request) -> dict:
+    return AddNodeService(st(request)).abandon(body.slot)

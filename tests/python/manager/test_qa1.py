@@ -49,7 +49,7 @@ def started_cluster(client, app, vms):
 
 def test_failed_add_node_can_be_continued_and_cleaned_but_finished_one_cannot(client, app, vms, farm, ready, tmp_path):
     started_cluster(client, app, vms)
-    ctl = controller(vms)
+    ctl = controller(vms, app)
     ctl.join_rc = 2
     nv = vms.setdefault(new_server()["ip"], FakeVm())
     nv.up, nv.status = True, status_json("done", "F90")
@@ -73,7 +73,7 @@ def test_failed_add_node_can_be_continued_and_cleaned_but_finished_one_cannot(cl
 
 def test_exit_code_7_counts_as_joined(client, app, vms, farm, ready, tmp_path):
     started_cluster(client, app, vms)
-    controller(vms).join_rc = 7
+    controller(vms, app).join_rc = 7
     nv = vms.setdefault(new_server()["ip"], FakeVm())
     nv.up, nv.status = True, status_json("done", "F90")
     assert add_node(client, app, tmp_path)["state"] == "succeeded"
@@ -82,7 +82,7 @@ def test_exit_code_7_counts_as_joined(client, app, vms, farm, ready, tmp_path):
 
 def test_add_node_vm_creation_failure_is_recreated_then_continued(client, app, vms, farm, ready, tmp_path):
     started_cluster(client, app, vms)
-    controller(vms)
+    controller(vms, app)
     nv = vms.setdefault(new_server()["ip"], FakeVm())
     nv.up, nv.status = True, status_json("done", "F90")
     fake = farm.by_id["kvm-01"]
@@ -101,7 +101,7 @@ def test_add_node_vm_creation_failure_is_recreated_then_continued(client, app, v
 
 def test_resume_needs_the_same_hostname_and_ip(client, app, vms, farm, ready, tmp_path):
     started_cluster(client, app, vms)
-    ctl = controller(vms)
+    ctl = controller(vms, app)
     ctl.join_rc = 2
     nv = vms.setdefault(new_server()["ip"], FakeVm())
     nv.up, nv.status = True, status_json("done", "F90")
@@ -117,7 +117,7 @@ def test_resume_needs_the_same_hostname_and_ip(client, app, vms, farm, ready, tm
 
 def test_vm_retry_of_a_failed_add_node_vm_is_allowed_after_join_but_not_for_old_vms(client, app, vms, farm, ready, tmp_path):
     started_cluster(client, app, vms)
-    controller(vms)
+    controller(vms, app)
     nv = vms.setdefault(new_server()["ip"], FakeVm())
     nv.up = True
     nv.status = status_json("failed", "F45", error={"exit_code": 4, "message": "m", "hint": "h"}, failed_step="F45")
@@ -136,7 +136,7 @@ def test_vm_retry_of_a_failed_add_node_vm_is_allowed_after_join_but_not_for_old_
 @pytest.mark.parametrize("template", ["app1", "db1", "db2", "app2"])
 def test_any_cluster_role_slot_cannot_be_a_template(client, app, vms, ready, tmp_path, template):
     deploy(client, app)
-    controller(vms)
+    controller(vms, app)
     r = client.post("/api/add-node/check", json={"image_path": image(tmp_path), "servers": [new_server("x9", template=template)]})
     res = r.json()
     assert {f["id"] for f in res["findings"]} >= {"V-27"} and res["ok"] is False

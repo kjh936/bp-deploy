@@ -19,7 +19,8 @@ from typing import Any
 from . import catalogs, validation
 from .deploy import DeployService
 from .errors import ManagerError
-from .jobs import Job, JobContext
+from .jobs import ACTIVE, Job, JobContext
+from .joinguard import guard_slot
 from .ledger import is_open_add_node
 from .project import Project, Server
 from .state import AppState
@@ -28,6 +29,7 @@ from .vmssh import failure
 RELEASE_PATH = "/etc/bp-deploy/cluster-release.json"
 # Files for `bp-cluster-join --add-node ... --answer F --placement F` (bpdeploy/cli.py). The controller's own answer.yaml
 # stays as it is; the grown answer file (no secrets) and the host -> physical host map go to separate files.
+CURRENT_ANSWER_PATH = "/etc/bp-deploy/answer.yaml"  # the controller's own answer file: the grown file is made from it (D-78)
 ANSWER_PATH = "/etc/bp-deploy/answer.add-node.yaml"
 PLACEMENT_PATH = "/etc/bp-deploy/placement.add-node.yaml"
 IMAGE_NAME_RE = re.compile(r"^bp-(?P<bp>.+)-ol(?P<os>\d+(?:\.\d+)*)-b(?P<build>\d+)\.(?:qcow2|ova)$")
@@ -154,13 +156,56 @@ class AddNodeService:
             return None
         return data if isinstance(data, dict) and data.get("bp_version") else None
 
+    def read_current_answer(self) -> dict[str, Any]:
+        """The controller's /etc/bp-deploy/answer.yaml (D-78). 502 when it cannot be read: a rebuilt answer would differ
+        from it (wizard options, search_domain) and the controller's diff check (V-27) would always fail."""
+        import yaml
+
+        srv = self.deploy.controller()
+        conn = self.state.vm_connect(srv.ip, self.deploy._need_key())  # noqa: SLF001
+        try:
+            r = conn.run(["cat", CURRENT_ANSWER_PATH], timeout=30.0)
+        finally:
+            conn.close()
+        try:
+            data = yaml.safe_load(r.out) if r.rc == 0 else None
+        except yaml.YAMLError:
+            data = None
+        if not isinstance(data, dict) or not isinstance(data.get("hosts") or data.get("clusters"), list):
+            raise ManagerError(
+                502, "no_controller_answer", f"컨트롤러({srv.hostname})의 {CURRENT_ANSWER_PATH}를 읽을 수 없습니다.",
+                "컨트롤러에 접속되는지, 배포한 클러스터의 컨트롤러가 맞는지 확인하세요.",
+            )  # fmt: skip
+        return data
+
+    def grown_answer(self, current: dict[str, Any], project: Project, news: list[Server]) -> dict[str, Any]:
+        """The controller's answer.yaml with only the new hosts[] entries appended (or replaced, when a stopped add-node
+        already put them there). Nothing else is taken from the manager's own build_answer."""
+        import copy
+
+        from bpdeploy.model import find_node_cluster
+
+        names = {s.hostname for s in news}
+        fresh = [h for h in validation.build_answer(project)["hosts"] if h["name"] in names]
+        out = copy.deepcopy(current)
+        holder: dict[str, Any] = out
+        if isinstance(out.get("clusters"), list):  # schema v2: the new servers join the controller's cluster
+            home = find_node_cluster(out, self.deploy.controller().hostname)
+            holder = next((c for c in out["clusters"] if isinstance(c, dict) and c.get("name") == home), out["clusters"][0])
+        holder["hosts"] = [h for h in holder.get("hosts") or [] if not (isinstance(h, dict) and h.get("name") in names)] + fresh
+        return out
+
     # ---- check ----------------------------------------------------------------------------------------------------------
     def check(self, image_id: str | None, image_path: str | None, raw_servers: list[Server]) -> dict[str, Any]:
         project = self.state.require_project()
         _path, image = self.image_info(image_id, image_path)
         news = self.new_servers(project, raw_servers)
         release = self.read_release()
-        findings = self.findings(project, news, image, release)
+        try:
+            current: dict[str, Any] | None = self.read_current_answer()
+        except ManagerError:
+            current = None
+        findings = self.findings(project, news, image, release, current)
         merged = validation.merge({"schema_version": 1}, findings)
         merged["release"] = release
         merged["image"] = image
@@ -169,7 +214,8 @@ class AddNodeService:
         return merged
 
     def findings(
-        self, project: Project, news: list[Server], image: dict[str, str], release: dict[str, Any] | None
+        self, project: Project, news: list[Server], image: dict[str, str], release: dict[str, Any] | None,
+        current: dict[str, Any] | None = None,
     ) -> list[validation.Finding]:
         out: list[validation.Finding] = []
         # V-32: image vs the running cluster
@@ -211,16 +257,27 @@ class AddNodeService:
         for s in news:
             if not s.hypervisor_id or not any(h.id == s.hypervisor_id for h in grown.hypervisors):
                 out.append(validation.finding("ENV-PLACE", "ERROR", f"servers[{s.slot}]", f"{s.slot}의 하이퍼바이저가 지정되지 않았습니다.", "새 서버를 놓을 하이퍼바이저를 고르세요."))
-        grown_answer = validation.build_answer(grown)
-        result = validation.run_validator(grown_answer)
-        mine = {f["id"] for f in out if f["id"] in ("V-27", "V-32")}  # bpdeploy may report these too: keep one
-        out += [f for f in result.get("findings", []) if f["id"] not in mine]
-        out += self._bpdeploy_add_node(grown_answer, news, blocked)
+        if current is None:
+            out.append(validation.finding(
+                "ENV-ANSWER", "ERROR", "answer.yaml",
+                "컨트롤러의 /etc/bp-deploy/answer.yaml을 읽을 수 없어 증설용 응답 파일을 만들 수 없습니다.",
+                "컨트롤러에 접속되는지, 암호문구가 맞는지 확인한 뒤 다시 검사하세요.",
+            ))  # fmt: skip
+        else:
+            grown_answer = self.grown_answer(current, grown, news)
+            result = validation.run_validator(grown_answer)
+            mine = {f["id"] for f in out if f["id"] in ("V-27", "V-32")}  # bpdeploy may report these too: keep one
+            out += [f for f in result.get("findings", []) if f["id"] not in mine]
+            resumed = [s.hostname for s in news if s.slot in self.resumable_slots(project)]
+            out += self._bpdeploy_add_node(grown_answer, news, blocked, current, resumed, self.deploy.controller().hostname)
         out += validation.manager_findings(grown)
         return out
 
     @staticmethod
-    def _bpdeploy_add_node(answer: dict[str, Any], news: list[Server], blocked: set[str]) -> list[validation.Finding]:
+    def _bpdeploy_add_node(
+        answer: dict[str, Any], news: list[Server], blocked: set[str], current: dict[str, Any] | None = None,
+        pending: list[str] | None = None, controller: str | None = None,
+    ) -> list[validation.Finding]:
         """bpdeploy.validate.validate_add_node (the same V-27 rule the VM and the playbook use) on the grown answer."""
         try:
             from bpdeploy.validate import validate_add_node
@@ -228,7 +285,7 @@ class AddNodeService:
             return []
         out: list[validation.Finding] = []
         targets = [s.hostname for s in news if s.hostname not in blocked]
-        for f in validate_add_node(answer, targets):
+        for f in validate_add_node(answer, targets, current=current, controller=controller, pending=pending or ()):
             if getattr(f, "id", "") != "V-27":
                 continue
             out.append(validation.finding("V-27", "ERROR", str(getattr(f, "path", "")), str(f.message), str(getattr(f, "hint", ""))))
@@ -250,9 +307,20 @@ class AddNodeService:
         news = self.new_servers(project, raw_servers)
         before = list(project.servers)
         new_slots = {s.slot for s in news}
+        for slot in sorted(new_slots & self.resumable_slots(project)):
+            guard_slot(self.state, slot, deleting=False)  # D-79: a server that already joined is not continued
         live = [r for r in ledger.live_resources() if r.get("slot") in new_slots]
-        made = {str(r["slot"]) for r in live if r.get("kind") == "vm" and r.get("state") == "created"}
-        partial = sorted({str(r["slot"]) for r in live} - made)
+        # N7: a slot counts as made only if every planned resource (VM, disks, seed ISO) is created; an abandoned one
+        # (D-80) is never continued, its resources are cleaned first
+        by_slot: dict[str, list[dict[str, Any]]] = {}
+        for r in live:
+            by_slot.setdefault(str(r["slot"]), []).append(r)
+        made = {
+            sl for sl, rs in by_slot.items()
+            if any(r.get("kind") == "vm" for r in rs)
+            and all(r.get("state") == "created" and not r.get("add_node_abandoned") for r in rs)
+        }
+        partial = sorted(set(by_slot) - made)
         if partial:
             raise ManagerError(
                 409, "partial_resources", f"{', '.join(partial)}에 만들다 만 자원이 남아 있어 이어서 할 수 없습니다.",
@@ -277,7 +345,7 @@ class AddNodeService:
             if to_make:  # VM creation is the same code as a normal deploy; its ledger entries say added_by add_node
                 self.deploy._run_deploy(ctx, to_make, "add_node")  # noqa: SLF001
             self._wait_firstboot(ctx, slots)
-            self._send_inputs(ctx)
+            self._send_inputs(ctx, slots)
             argv = ["bp-cluster-join"]
             for name in names:
                 argv += ["--add-node", name]
@@ -292,12 +360,49 @@ class AddNodeService:
 
         return self.state.jobs.submit("add_node", run)
 
-    def _send_inputs(self, ctx: JobContext) -> None:
+    # ---- abandon (D-80) --------------------------------------------------------------------------------------------
+    def abandon(self, slot: str) -> dict[str, Any]:
+        """Give up an unfinished add-node of one new server: `bp-cluster-join --abandon-add-node NAME` on the controller
+        (it takes the host out of answer.yaml, inventory, group_vars, host_vars and the pending list), then the slot leaves
+        project.servers. Its ledger resources stay, deletable through the normal confirm flow. Nothing is deleted here."""
+        project = self.state.require_project()
+        srv = next((s for s in project.servers if s.slot == slot), None)
+        if srv is None or slot not in self.resumable_slots(project):
+            raise ManagerError(
+                404, "not_abandonable", f"{slot}는 증설이 끝나지 않은 새 서버가 아닙니다.",
+                "증설 도중 멈춘 새 서버만 포기할 수 있습니다. 이미 클러스터에 들어간 서버는 포기할 수 없습니다.",
+            )  # fmt: skip
+        if any(j.kind in ("deploy", "vm_retry", "cluster_join", "hc_confirm", "cleanup", "add_node") and j.state in ACTIVE for j in self.state.jobs.list()):
+            raise ManagerError(409, "job_running", "배포나 증설 작업이 진행 중입니다.", "작업이 끝난 뒤 다시 시도하세요.")
+        guard_slot(self.state, slot, deleting=False)  # already joined: 409 already_joined
+        ctl = self.deploy.controller()
+        conn = self.state.vm_connect(ctl.ip, self.deploy._need_key())  # noqa: SLF001
+        try:
+            r = conn.run(["bp-cluster-join", "--abandon-add-node", srv.hostname], timeout=120.0)
+        finally:
+            conn.close()
+        if r.rc != 0:
+            raise ManagerError(
+                409 if r.rc == 2 else 502, "abandon_refused", f"컨트롤러가 {srv.hostname}의 증설 포기를 받아들이지 않았습니다(종료 코드 {r.rc}).",
+                "이미 클러스터에 들어갔거나 증설 대상 목록(pending)에 없는 서버일 수 있습니다. 컨트롤러의 출력을 확인하세요.",
+                {"exit_code": r.rc, "output": (r.out or r.err or "")[-2000:]},
+            )  # fmt: skip
+        with self.state.lock:
+            project.servers = [x for x in project.servers if x.slot != slot]
+            self.state.save_project()
+        self.deploy.ledger().mark_abandoned({slot})
+        self.state.deploy_runtime.pop(slot, None)
+        self.state.status_cache.pop(slot, None)
+        return {"abandoned": slot, "hostname": srv.hostname}
+
+    def _send_inputs(self, ctx: JobContext, slots: set[str]) -> None:
         """Put the grown answer file and the placement map on the controller (the file holds no secret)."""
         import yaml
 
         project = self.state.require_project()
-        answer = validation.build_answer(project)
+        new_slots = slots
+        news = [x for x in project.servers if x.slot in new_slots]
+        answer = self.grown_answer(self.read_current_answer(), project, news)
         where: dict[str, str] = {}
         for s in project.servers:
             key = validation.physical_host(project, s)

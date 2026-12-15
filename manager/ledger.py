@@ -139,6 +139,18 @@ class Ledger:
                     r["add_node_done"] = True
             self._write(data)
 
+    def mark_abandoned(self, slots: set[str]) -> None:
+        """The add-node of these slots was abandoned on the controller (D-80): the resources stay listed so the normal
+        cleanup can delete them, and nothing is left that could resume them."""
+        with self._lock:
+            data = self.read()
+            if data is None:
+                raise bad_ledger()
+            for r in data["resources"]:
+                if r.get("added_by") == "add_node" and r.get("slot") in slots:
+                    r["add_node_abandoned"] = True
+            self._write(data)
+
     def find(self, hypervisor_id: str, kind: str, name: str) -> dict[str, Any] | None:
         for r in reversed(self.live_resources()):
             if (r.get("hypervisor_id"), r.get("kind"), r.get("name")) == (hypervisor_id, kind, name):

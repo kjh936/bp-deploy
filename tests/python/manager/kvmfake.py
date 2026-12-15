@@ -155,6 +155,7 @@ class FakeVm:
         self.up = False  # SSH answers
         self.status: dict | None = None  # bp-status --json content (None = bp-status prints nothing yet)
         self.join_rc = 0
+        self.abandon_rc = 0
         self.status_seq: list[dict] = []  # successive bp-status answers; the last one stays
         self.join_lines = ["J00 preflight", "J10 db-replication"]
         self.calls: list[list[str]] = []
@@ -181,6 +182,8 @@ class FakeVmConn(SshConn):
         if argv[0] == "cat":
             text = self.vm.files.get(argv[1])
             return RunResult(0, text, "") if text is not None else RunResult(1, "", "No such file")
+        if argv[:2] == ["bp-cluster-join", "--abandon-add-node"]:
+            return RunResult(self.vm.abandon_rc, "", "")
         assert list(argv) == ["bp-status", "--json"]
         if self.vm.status_seq:
             self.vm.status = self.vm.status_seq.pop(0) if len(self.vm.status_seq) > 1 else self.vm.status_seq[0]
