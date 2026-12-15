@@ -183,7 +183,8 @@ def test_start_runs_under_systemd_and_follows_the_log(client, app, ib, srv):
     run = next(r for r in srv.runs if r[0] == "systemd-run")
     assert run[1].startswith("--unit=bp-image-build-") and "--collect" in run and run[-1] == f"{BUILD}/run-build.sh"
     script = srv.files[f"{BUILD}/run-build.sh"].decode()
-    assert "packer init" in script and "export-qcow2" in script and "export-ova" in script and "sha256:" in script
+    assert "packer init" not in script.replace("packer init 건너뜀", "") and "packer plugins installed" not in script  # offline: nothing is downloaded
+    assert "export-qcow2" in script and "export-ova" in script and "sha256:" in script
     assert f"{REPO}/packaging/packer/" in script and "--bp-version 5.1.0" in script and "--build b03" in script
     lines = client.get(f"/api/jobs/{job['id']}/log").json()["lines"]
     assert "##BP-STEP B10 start" in lines and any("B30" in x for x in lines)
@@ -333,3 +334,12 @@ def test_image_build_screen_files_exist():
     for path in ("/api/imagebuild/server/check", "/api/imagebuild/materials", "/api/imagebuild/config", "/api/imagebuild/check", "/api/imagebuild/start", "/api/imagebuild/status", "/api/imagebuild/release-check", "/api/imagebuild/outputs"):
         assert path in js
     assert "WebSocket" not in js and "innerHTML" not in js
+
+
+def test_packer_init_only_online_and_only_when_no_plugins_are_installed():
+    from manager.imagebuild import ImageBuildService as ImageBuild
+
+    off = "\n".join(ImageBuild._packer_init({"repo_mode": "offline"}, "/r/packer/"))
+    assert "packer init /r/packer/" not in off and "건너뜀" in off
+    on = "\n".join(ImageBuild._packer_init({"repo_mode": "online"}, "/r/packer/"))
+    assert 'packer plugins installed' in on and "packer init /r/packer/" in on and on.index("plugins installed") < on.index("packer init")

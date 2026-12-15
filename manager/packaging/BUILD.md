@@ -21,3 +21,7 @@ pyinstaller manager/packaging/manager.spec
 5. 코드 서명(권장): SmartScreen 경고를 줄이려면 사내 인증서로 서명한다 [추정: 인증서 유무].
 
 문제 해결: `ModuleNotFoundError`가 나오면 `manager.spec`의 `hiddenimports`에 모듈 이름을 더하고 다시 빌드합니다. pyVmomi는 형식 모듈을 이름으로 불러오므로 `collect_all`로 통째로 묶습니다.
+
+## 이미지 제작과 Packer 플러그인
+
+이미지 제작 화면이 만드는 빌드 스크립트는 `packer init`(플러그인 내려받기)을 **저장소 모드가 online이고 설치된 플러그인이 하나도 없을 때만** 실행합니다(`packer plugins installed`로 확인). offline 모드에서는 내려받지 않으므로, 폐쇄망 빌드 서버에는 Packer 플러그인을 미리 설치해 두세요.

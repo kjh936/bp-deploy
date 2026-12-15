@@ -280,6 +280,18 @@ class ImageBuildService:
             return False
         return self._sh(conn, 'systemctl is-active --quiet "$1"', unit).rc == 0
 
+    @staticmethod
+    def _packer_init(cfg: dict[str, Any], packer_dir: str) -> list[str]:
+        """`packer init` downloads plugins: never in an offline repo mode, and only when none are installed yet.
+
+        `packer plugins installed` prints the installed plugin binaries (nothing when there are none).
+        """
+        if cfg.get("repo_mode") == "offline":
+            return ["echo 'packer init 건너뜀: offline 저장소 모드에서는 Packer 플러그인을 내려받지 않습니다.'"]
+        return [
+            f'if [ -z "$(packer plugins installed 2>/dev/null)" ]; then packer init {packer_dir} || {{ echo "##BP-DONE 1"; echo 1 > build.rc; exit 1; }}; fi'
+        ]
+
     def script(self, data: dict[str, Any], full: bool) -> str:
         cfg, mats = data["config"], data["materials"]
         q = shlex.quote
@@ -291,7 +303,8 @@ class ImageBuildService:
             lines += [
                 "echo '##BP-STEP B10 start'", "rm -rf work packer.rc",
                 "test -f buildkey || ssh-keygen -q -t ed25519 -N '' -f buildkey",
-                f"packer init {q(REPO_DIR + '/packaging/packer/')} && packer build"
+                *self._packer_init(cfg, q(REPO_DIR + "/packaging/packer/")),
+                "packer build"
                 f" -var iso_url={q(mats['iso']['remote'])} -var iso_checksum={q('sha256:' + mats['iso']['sha256'])}"
                 f" -var ssh_pubkey_file={q(BUILD_DIR + '/buildkey.pub')} -var ssh_private_key_file={q(BUILD_DIR + '/buildkey')}"
                 f" -var build_yaml={q(BUILD_DIR + '/build.yaml')} -var output_dir={q(BUILD_DIR + '/work')}"
