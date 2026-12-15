@@ -200,6 +200,7 @@
 | `cluster_join_started` | bool | true가 되면 "이번 배포 전체 정리"와 슬롯 정리(`recreate_vm`, `cleanup --slot`)를 막습니다. 예외: `added_by: add_node`이고 `add_node_done`이 아닌 자원(증설 도중 실패한 새 VM)만 슬롯 정리 가능. `seed_iso` 정리는 이때부터 허용 |
 | `added_by` | str (선택) | `deploy`(기본, 없으면 이것) \| `add_node` (증설 작업이 만든 자원) |
 | `add_node_done` | bool (선택) | `added_by: add_node` 자원의 증설(`bp-cluster-join --add-node`)이 끝나면 true |
+| `hostname`, `ip` | str (선택) | 자원을 만들 때의 서버 이름·IP. 증설 가입 확인은 프로젝트 값이 아니라 이 값을 씀(D-81) |
 | `instance_uuid` | str (선택) | VMware VM의 `config.instanceUuid`. 삭제 전에 `ref`와 함께 일치를 확인(moref 재사용 방지) |
 
 - 자원을 만들기 **직전**에 `state: "creating"`으로 먼저 적고, 성공하면 `created`로 바꿉니다. 만드는 도중 exe가 꺼져도 흔적이 남게 하기 위해서입니다.

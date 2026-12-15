@@ -82,3 +82,5 @@
 - D-78 2026-12-15 [3단계 lead, qa2 HIGH] 배포 관리자의 증설 응답 파일은 컨트롤러 answer.yaml에 `hosts[]`만 덧붙여 만듦 — 마법사(OVF 속성) 경로의 answer.yaml에는 `options`, `site.search_domain`처럼 관리자 `build_answer`가 만들지 않는 키가 있어 D-72 차이 검사가 항상 실패했음.
 - D-79 2026-12-15 [3단계 lead, qa2 HIGH] 증설 완료의 지속 기록: add-node가 마지막에 새 노드에 `cluster-joined` 표식을 쓰고, `add-node-pending.json`은 `pending`/`done` 두 목록(합쳐 쓰기, 0·7이면 done). 배포 관리자는 이어서 하기·재시도·정리 전에 표식과 `done`을 확인해 이미 들어간 VM을 지우지 못하게 함. 대상이 모두 done이면 `--add-node`는 0.
 - D-80 2026-12-15 [3단계 lead, qa2 MED] 증설 포기 `bp-cluster-join --abandon-add-node <이름>`과 `POST /api/add-node/abandon` — 끝나지 않은 대상을 컨트롤러 파일에서 뺌(OI-62의 "버리는 동작 없음" 해결).
+- D-81 2026-12-15 [3단계 manager, qa3 MED] 가입 확인(`guard_slot`)은 ledger 자원에 기록한 `hostname`·`ip`를 쓰고 없으면 fail closed(409 `join_state_unknown`). 증설 포기도 삭제 경로로 보아 VM에 닿지 않으면 거절. cluster-join 시작 뒤 열린 증설 슬롯은 `put_topology`·`put_servers`에서 지우거나 바꿀 수 없음(409 `add_node_slot_locked`). 포기는 `JobStore.hold`로 클러스터 작업과 상호 배제.
+- D-82 2026-12-15 [3단계 input, qa3 LOW] `--add-node`는 실행 전에 pending 대상의 `cluster-joined` 표식을 SSH로 확인해 있으면 done으로 옮기고, done에 있지만 현재 answer.yaml에 없는 이름은 done에서 빼고 새 대상으로 봄. `--check`는 이 보정을 파일에 쓰지 않음.

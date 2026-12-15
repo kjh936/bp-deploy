@@ -81,3 +81,4 @@
 - [ ] OI-60 `bp-deploy-client new`, `import install-sheet.csv` 미구현. 배포 관리자 12단계 화면의 체크리스트 표시 미구현이라 T-20 "손으로 친 명령 0개" 예외 1건
 - [ ] OI-61 (add-node 새 노드는 D-79로 해결, 남은 것: 이 변경 전 클러스터) add-node로 들어온 노드와 이 변경 전에 구성된 클러스터의 노드에는 `cluster-joined` 표식이 없음 — add-node 끝에 새 노드에도 쓰거나 `record-release`가 만들게 할지(지금은 Python의 answer.yaml 검사가 막음)
 - [ ] OI-62 증설 VM이 만들어졌지만 전원 켜기에 실패하면 재시도가 전원을 켜지 않고 first-boot를 기다림(일반 retry도 같음). 실패한 증설을 버리는 동작 없음(이어서 하기·다시 만들기만)
+- [ ] OI-63 D-81 이전 형식 ledger(자원에 `hostname`·`ip` 없음)에 열린 증설 VM이 있으면 정리·재시도·포기가 막힘 — 컨트롤러에서 손으로 확인 필요
