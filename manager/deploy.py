@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from . import seediso, validation
+from . import ovfprops, seediso, validation
 from .errors import ManagerError
 from .hypervisor.base import CreatedResource, Hypervisor, VmSpec
 from .jobs import Job, JobContext
@@ -68,21 +68,38 @@ class DeployService:
 
     # ---- start ----------------------------------------------------------------------------------------
     def check_ready(self) -> None:
-        """Conditions the validator does not cover: where and what to deploy (KVM only in stage 2)."""
+        """Conditions the validator does not cover: where and what to deploy."""
         p = self.project()
+        kinds: set[str] = set()
         for s in p.servers:
             hv = next((h for h in p.hypervisors if h.id == s.hypervisor_id), None)
             if hv is None:
                 raise ManagerError(422, "no_hypervisor", f"{s.slot}에 하이퍼바이저가 지정되지 않았습니다.", "5단계에서 고르세요.")
-            if hv.kind != "kvm":
-                raise ManagerError(501, "not_implemented", "VMware 배포는 아직 구현되지 않았습니다.", "다음 단계 구현 후 사용할 수 있습니다.")
-            if not (s.placement.pool or s.placement.datastore) or not s.placement.network:
-                raise ManagerError(422, "no_placement", f"{s.slot}의 저장소 풀 또는 네트워크가 비어 있습니다.", "5단계에서 채우세요.")
+            kinds.add("kvm" if hv.kind == "kvm" else "vmware")
+        if len(kinds) > 1:
+            raise ManagerError(
+                422, "mixed_hypervisors", "KVM과 VMware를 한 번에 배포할 수 없습니다.",
+                "이미지 형식(qcow2/OVA)이 달라서, 하이퍼바이저 종류별로 프로젝트를 나누세요.",
+            )  # fmt: skip
+        for s in p.servers:
+            hv = next(h for h in p.hypervisors if h.id == s.hypervisor_id)
+            ovfprops.input_mode_for(p, hv)  # raises for an impossible combination (ESXi + OVF properties)
+            if hv.kind == "kvm":
+                if not (s.placement.pool or s.placement.datastore) or not s.placement.network:
+                    raise ManagerError(422, "no_placement", f"{s.slot}의 저장소 풀 또는 네트워크가 비어 있습니다.", "5단계에서 채우세요.")
+            else:
+                pl = s.placement
+                if not pl.datastore or not pl.network or not (pl.host or pl.cluster or hv.kind == "esxi"):
+                    raise ManagerError(
+                        422, "no_placement", f"{s.slot}의 데이터스토어, 네트워크, 호스트(또는 클러스터)가 비어 있습니다.", "5단계에서 채우세요."
+                    )  # fmt: skip
         path = Path(p.image.path) if p.image and p.image.path else None
         if path is None or not path.is_file():
             raise ManagerError(422, "no_image", "골든 이미지 파일을 찾을 수 없습니다.", "3단계에서 이미지 경로를 확인하세요.")
-        if path.suffix.lower() != ".qcow2":
+        if "kvm" in kinds and path.suffix.lower() != ".qcow2":
             raise ManagerError(422, "bad_image", "KVM에는 qcow2 이미지가 필요합니다.", "3단계에서 qcow2 파일을 고르세요.")
+        if "vmware" in kinds and path.suffix.lower() != ".ova":
+            raise ManagerError(422, "bad_image", "VMware에는 OVA 이미지가 필요합니다.", "3단계에서 .ova 파일을 고르세요.")
 
     def start(self) -> Job:
         self.check_ready()
@@ -108,12 +125,19 @@ class DeployService:
                 pool = str(s.placement.pool or s.placement.datastore)
                 if (s.hypervisor_id, pool) in refs:
                     continue
-                refs[(s.hypervisor_id, pool)] = self._ensure_image(ctx, hv, s.hypervisor_id, pool, image_path, sha, ledger)
+                if hv.uploads_image:
+                    refs[(s.hypervisor_id, pool)] = self._ensure_image(ctx, hv, s.hypervisor_id, pool, image_path, sha, ledger)
+                else:  # VMware: the OVA goes with every VM, nothing is left on the host
+                    refs[(s.hypervisor_id, pool)] = hv.register_local_image(str(image_path), pool, sha)
             total = len(project.servers)
+            vm_refs: dict[str, str] = {}
             for i, s in enumerate(project.servers):
                 ctx.progress(40 + 60 * i // total, f"{s.hostname}: VM 만들기")
-                self._create_one(ctx, hvs[str(s.hypervisor_id)], s, answer, refs, ledger)
+                hv = hvs[str(s.hypervisor_id)]
+                hv.on_progress = lambda pct, step, i=i: ctx.progress(40 + 60 * (i * 100 + pct) // (total * 100), step)
+                vm_refs[s.slot] = self._create_one(ctx, hv, s, answer, refs, ledger)
             ctx.log(f"VM {total}대를 만들고 전원을 켰습니다. first-boot가 진행됩니다.")
+            self._anti_affinity(ctx, hvs, project, vm_refs, ledger)
             return {"vms": total}
         finally:
             for hv in hvs.values():
@@ -141,18 +165,30 @@ class DeployService:
         self.state.deploy_runtime[slot] = {"stage": stage, "error": error}
         self.state.status_cache.pop(slot, None)
 
+    def build_spec(self, s: Server, answer: dict, image_ref: str) -> VmSpec:
+        """VmSpec for one server. KVM and VMware seed-ISO modes get an ISO; the others get property values."""
+        project = self.project()
+        entry = next(h for h in project.hypervisors if h.id == s.hypervisor_id)
+        mode = ovfprops.input_mode_for(project, entry)
+        spec = VmSpec(
+            slot=s.slot, hostname=s.hostname, vcpu=s.vcpu, memory_gb=s.memory_gb, data_disk_gb=s.data_disk_gb,
+            full_copy=s.full_copy, placement=s.placement.model_dump(), image_ref=image_ref,
+            topology=project.topology or "", input_mode=mode,
+        )  # fmt: skip
+        if mode == "seed_iso":
+            spec.seed_iso = seediso.build_seed_iso(s.hostname, answer, None, self.state.passphrase)
+        else:
+            spec.properties = ovfprops.vmware_properties(project, answer, s, mode, self.state.passphrase)
+        return spec
+
     def _create_one(
         self, ctx: JobContext, hv: Hypervisor, s: Server, answer: dict, refs: dict[tuple[str, str], str], ledger: Ledger
-    ) -> None:
+    ) -> str:
         hv_id = str(s.hypervisor_id)
         pool = str(s.placement.pool or s.placement.datastore)
         self._set_runtime(s.slot, "disk")
         try:
-            spec = VmSpec(
-                slot=s.slot, hostname=s.hostname, vcpu=s.vcpu, memory_gb=s.memory_gb, data_disk_gb=s.data_disk_gb,
-                full_copy=s.full_copy, placement=s.placement.model_dump(), image_ref=refs[(hv_id, pool)],
-                seed_iso=seediso.build_seed_iso(s.hostname, answer, None, self.state.passphrase),
-            )  # fmt: skip
+            spec = self.build_spec(s, answer, refs[(hv_id, pool)])
             ids: dict[tuple[str, str], str] = {}
             for planned in hv.planned_resources(spec):  # written BEFORE anything is made
                 ids[(planned.kind, planned.name)] = ledger.add(
@@ -168,6 +204,7 @@ class DeployService:
             hv.power_on(ref)
             ctx.log(f"{s.hostname}: 전원을 켰습니다.")
             self._set_runtime(s.slot, "power_on")
+            return ref
         except ManagerError as e:
             self._set_runtime(s.slot, "failed", {"code": e.code, "message": e.message, "hint": e.hint, "exit_code": None})
             raise
@@ -177,6 +214,37 @@ class DeployService:
                 {"code": "internal_error", "message": "VM 생성 중 내부 오류가 발생했습니다.", "hint": "로그를 확인하세요.", "exit_code": None},
             )  # fmt: skip
             raise
+
+    def _anti_affinity(
+        self, ctx: JobContext, hvs: dict[str, Hypervisor], project: Project, vm_refs: dict[str, str], ledger: Ledger
+    ) -> None:
+        """Optional DRS VM-VM rules for redundant pairs (default off). A failure here never fails the deploy."""
+        if not project.options.drs_anti_affinity:
+            return
+        cluster = (validation.topology_def(project) or {}).get("cluster")
+        if not cluster:
+            return
+        by_slot = {s.slot: s for s in project.servers}
+        for path, slots in validation.pair_groups(cluster):
+            members = [by_slot[x] for x in slots if x in by_slot and x in vm_refs]
+            for hv_id in sorted({str(m.hypervisor_id) for m in members}):
+                hv = hvs.get(hv_id)
+                same = [m for m in members if str(m.hypervisor_id) == hv_id and m.placement.cluster]
+                if hv is None or not hv.supports_anti_affinity:
+                    continue
+                for cl in sorted({str(m.placement.cluster) for m in same}):
+                    group = [m for m in same if m.placement.cluster == cl]
+                    if len(group) < 2:
+                        continue
+                    name = f"bp-{project.site_name}-{path.removeprefix('cluster.').replace('.', '-').replace('_', '-')}"
+                    rid = ledger.add("drs_rule", hv_id, name, "", f"cluster:{cl}", None)
+                    try:
+                        res = hv.create_anti_affinity_rule(cl, name, [vm_refs[m.slot] for m in group])
+                    except ManagerError as e:
+                        ctx.log(f"DRS 규칙 {name}을(를) 만들지 못했습니다(배포는 계속): {e.message}")
+                        continue
+                    ledger.update(rid, state="created", ref=res.ref, location=res.location)
+                    ctx.log(f"DRS anti-affinity 규칙 {name} 생성 ({', '.join(m.hostname for m in group)})")
 
     # ---- status ------------------------------------------------------------------------------------------
     def status(self, fresh: bool = False) -> dict[str, Any]:

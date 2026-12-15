@@ -35,7 +35,7 @@ def _translate(node: Any, mapping: dict[str, str]) -> Any:
     return node
 
 
-def _topology_def(project: Project) -> dict[str, Any]:
+def topology_def(project: Project) -> dict[str, Any]:
     return catalogs.topologies().get("topologies", {}).get(project.topology or "", {}) or {}
 
 
@@ -47,7 +47,7 @@ def _bp_catalog() -> Any:
 
 def build_answer(project: Project) -> dict[str, Any]:
     """Project -> answer.yaml dict (docs/design.md answer file schema). No secrets."""
-    topo = _topology_def(project)
+    topo = topology_def(project)
     slots = topo.get("slots") or {}
     single = topo.get("mode") == "single" or project.topology == "single"
     c = project.common
@@ -144,7 +144,7 @@ def merge(result: dict[str, Any], extra: list[Finding]) -> dict[str, Any]:
 
 def check_sizes(project: Project) -> list[Finding]:
     """V-26: vCPU, memory or data disk smaller than the slot's catalog size."""
-    topo = _topology_def(project)
+    topo = topology_def(project)
     sizes = catalogs.topologies().get("sizes") or {}
     out: list[Finding] = []
     for i, s in enumerate(project.servers):
@@ -179,7 +179,7 @@ def _physical_host(project: Project, s: Server) -> tuple[str, ...] | None:
     return None  # vCenter with only a cluster: DRS decides
 
 
-def _pair_groups(cluster: dict[str, Any]) -> list[tuple[str, list[str]]]:
+def pair_groups(cluster: dict[str, Any]) -> list[tuple[str, list[str]]]:
     groups: list[tuple[str, list[str]]] = []
 
     def pair(path: str, *vals: Any) -> None:
@@ -202,14 +202,14 @@ def _pair_groups(cluster: dict[str, Any]) -> list[tuple[str, list[str]]]:
 
 def check_placement(project: Project) -> list[Finding]:
     """V-31: redundant pair members on the same physical host (warning only)."""
-    topo = _topology_def(project)
+    topo = topology_def(project)
     cluster = topo.get("cluster")
     if not cluster or topo.get("mode") == "single":
         return []
     by_slot = {s.slot: s for s in project.servers}
     out: list[Finding] = []
     unknown = False
-    for path, slots in _pair_groups(cluster):
+    for path, slots in pair_groups(cluster):
         seen: dict[tuple[str, ...], str] = {}
         for slot in slots:
             s = by_slot.get(slot)
