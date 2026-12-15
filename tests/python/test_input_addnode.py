@@ -398,7 +398,7 @@ def pending_doc(ctl: dict[str, Path]) -> dict:
 
 
 def test_pending_written_before_inventory_and_merged(ctl: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
-    (ctl["etc"] / "add-node-pending.json").write_text(json.dumps({"pending": ["other"], "done": ["old"]}))
+    (ctl["etc"] / "add-node-pending.json").write_text(json.dumps({"pending": ["other"], "done": ["bp-rtp2"]}))
     order: list[str] = []
     real_refresh = addnode.refresh_inventory
 
@@ -411,7 +411,7 @@ def test_pending_written_before_inventory_and_merged(ctl: dict[str, Path], monke
     assert run_add(ctl) != 0
     assert order == ["refresh:other,bp-rtp3"]  # pending already held the target when the inventory was rewritten
     doc = pending_doc(ctl)
-    assert doc["pending"] == ["other", "bp-rtp3"] and doc["done"] == ["old"]
+    assert doc["pending"] == ["other", "bp-rtp3"] and doc["done"] == ["bp-rtp2"]
     assert (ctl["etc"] / "add-node-pending.json").stat().st_mode & 0o777 == 0o600
 
 
@@ -430,10 +430,41 @@ def test_rc7_counts_as_done(ctl: dict[str, Path], monkeypatch: pytest.MonkeyPatc
 
 
 def test_all_targets_done_prints_and_skips(ctl: dict[str, Path], capsys: pytest.CaptureFixture) -> None:
+    (ctl["etc"] / "answer.yaml").write_text(yaml.safe_dump(new_answer()))  # host is still in the current answer
     (ctl["etc"] / "add-node-pending.json").write_text(json.dumps({"pending": [], "done": ["bp-rtp3"]}))
     assert run_add(ctl) == 0
     assert "이미 끝남" in capsys.readouterr().out
     assert not ctl["out"].exists()
+
+
+def test_done_name_missing_from_answer_is_new_target(ctl: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    (ctl["etc"] / "add-node-pending.json").write_text(json.dumps({"pending": [], "done": ["bp-rtp3", "old"]}))
+    monkeypatch.setenv("FAKE_RC", "0")
+    assert run_add(ctl) == 0
+    assert ctl["out"].exists()  # not short-circuited: bp-rtp3 is not in the current answer.yaml
+    doc = pending_doc(ctl)
+    assert doc["done"] == ["bp-rtp3"] and doc["pending"] == []  # "old" dropped, bp-rtp3 re-done after the run
+
+
+def test_pending_target_with_marker_moves_to_done(
+    ctl: dict[str, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    (ctl["etc"] / "answer.yaml").write_text(yaml.safe_dump(new_answer()))
+    (ctl["etc"] / "add-node-pending.json").write_text(json.dumps({"pending": ["bp-rtp3"], "done": []}))
+    monkeypatch.setattr(addnode, "default_run", lambda cmd: (0, ""))
+    assert run_add(ctl) == 0
+    assert "이미 끝남" in capsys.readouterr().out
+    assert not ctl["out"].exists()
+    assert pending_doc(ctl)["done"] == ["bp-rtp3"] and pending_doc(ctl)["pending"] == []
+
+
+def test_pending_target_without_marker_still_runs(ctl: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    (ctl["etc"] / "answer.yaml").write_text(yaml.safe_dump(new_answer()))
+    (ctl["etc"] / "add-node-pending.json").write_text(json.dumps({"pending": ["bp-rtp3"], "done": []}))
+    monkeypatch.setattr(addnode, "default_run", lambda cmd: (255, ""))
+    monkeypatch.setenv("FAKE_RC", "0")
+    assert run_add(ctl) == 0
+    assert ctl["out"].exists()
 
 
 def failed_add(ctl: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:

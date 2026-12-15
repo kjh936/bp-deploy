@@ -631,7 +631,7 @@ def _add_node_main(args: argparse.Namespace, force: list[str]) -> int:
         return EXIT_LOCKED
     tmp_dir: Path | None = None
     try:
-        done = addnode_mod.read_done(paths)
+        done = addnode_mod.reconcile_targets(paths, targets, current, persist=not args.check)
         if all(t in done for t in targets):
             print(f"이미 끝남: {', '.join(targets)}은(는) 증설이 끝난 서버입니다. 아무것도 실행하지 않았습니다.")
             return EXIT_OK

@@ -236,6 +236,42 @@ def has_joined_marker(ip: str, key_file: str = SSH_KEY_FILE, user: str = ANSIBLE
     return rc == 0
 
 
+def reconcile_targets(
+    paths: Paths,
+    targets: Sequence[str],
+    current: dict,
+    catalog: Catalog | None = None,
+    run: Run | None = None,
+    *,
+    persist: bool = True,
+) -> list[str]:
+    """Return the targets that are finished, after correcting add-node-pending.json.
+
+    A name in `done` that is no longer in the controller's answer.yaml (`current`) was decommissioned and its
+    name reused: it is dropped from `done` and handled as a new target. A target in `pending` whose server
+    already has the cluster-joined marker (unreachable counts as no marker) is moved to `done`.
+    """
+    cat = catalog if catalog is not None else load_catalog()
+    pending, done = read_pending_doc(paths)
+    kept = [n for n in done if find_node_cluster(current, n) is not None]
+    gv = _group_vars(paths)
+    key = gv.get("ansible_ssh_private_key_file") or SSH_KEY_FILE
+    user = gv.get("ansible_user") or ANSIBLE_USER
+    joined: list[str] = []
+    for name in targets:
+        if name not in pending or name in kept:
+            continue
+        cluster = find_node_cluster(current, name)
+        host = build_model(current, cat, cluster).host(name) if cluster else None
+        if host is not None and has_joined_marker(host.ip, key, user, run):
+            joined.append(name)
+    new_pending = [p for p in pending if p not in joined]
+    new_done = [*kept, *joined]
+    if persist and (new_done != done or new_pending != pending):
+        _write_pending_doc(paths, new_pending, new_done)
+    return new_done
+
+
 def abandon(
     paths: Paths, name: str, node_name: str, catalog: Catalog | None = None, run: Run | None = None
 ) -> Finding | None:
