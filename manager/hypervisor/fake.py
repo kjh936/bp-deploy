@@ -23,6 +23,7 @@ class FakeHypervisor(Hypervisor):
         self.vms: dict[str, VmSpec] = {}
         self.powered: set[str] = set()
         self.deleted: list[tuple[str, str]] = []
+        self.deleted_checks: list[tuple[str, str, str, str]] = []  # (kind, ref, instance_uuid, name) as cleanup passed them
         self.fail_create_for: set[str] = set()  # hostnames whose create_vm raises
         self.on_create: Callable[[VmSpec], None] | None = None  # test hook, called before anything is made
         self._counter = 0
@@ -122,7 +123,7 @@ class FakeHypervisor(Hypervisor):
             on_created(res)
         if spec.hostname in self.fail_create_for:
             raise ManagerError(502, "kvm_command_failed", "KVM 호스트에서 VM 등록에 실패했습니다.", "libvirt 상태를 확인하세요.")
-        on_created(CreatedResource("vm", spec.hostname, ref, planned[-1].location))
+        on_created(CreatedResource("vm", spec.hostname, ref, planned[-1].location, "" if self.config.kind == "kvm" else f"uuid-{ref}"))
         self.vms[ref] = spec
         return ref
 
@@ -138,6 +139,7 @@ class FakeHypervisor(Hypervisor):
     def vm_address(self, ref: str) -> str | None:
         return None
 
-    def delete_resource(self, kind: str, ref: str) -> None:
+    def delete_resource(self, kind: str, ref: str, instance_uuid: str = "", name: str = "") -> None:
+        self.deleted_checks.append((kind, ref, instance_uuid, name))
         self.deleted.append((kind, ref))
         self.vms.pop(ref, None)

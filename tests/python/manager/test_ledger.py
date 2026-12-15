@@ -16,7 +16,7 @@ def test_start_add_update_and_file_shape(tmp_path):
     saved = json.loads((tmp_path / "deploy-ledger.json").read_text(encoding="utf-8"))
     assert saved["resources"][0] == {
         "id": "r-0001", "kind": "vm", "hypervisor_id": "kvm-01", "name": "bp-db1", "ref": "", "location": "pool:default",
-        "slot": "db1", "created_at": saved["resources"][0]["created_at"], "state": "creating",
+        "slot": "db1", "created_at": saved["resources"][0]["created_at"], "state": "creating", "added_by": "deploy",
     }  # fmt: skip
     led.update(rid, state="created", ref="uuid-1")
     assert led.find("kvm-01", "vm", "bp-db1")["ref"] == "uuid-1"

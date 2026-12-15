@@ -309,7 +309,7 @@ class KvmHypervisor(Hypervisor):
                 return
 
     # ---- delete (called only for ledger entries after confirmation) -------------------------------------
-    def delete_resource(self, kind: str, ref: str) -> None:
+    def delete_resource(self, kind: str, ref: str, instance_uuid: str = "", name: str = "") -> None:
         if kind == "vm":
             conn = self._ssh()
             conn.run(["virsh", "-c", URI, "destroy", ref])  # already stopped is fine

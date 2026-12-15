@@ -98,7 +98,8 @@ class Ledger:
             return data
 
     def add(
-        self, kind: str, hypervisor_id: str, name: str, ref: str, location: str, slot: str | None, state: str = "creating"
+        self, kind: str, hypervisor_id: str, name: str, ref: str, location: str, slot: str | None, state: str = "creating",
+        added_by: str = "deploy",
     ) -> str:
         if kind not in KINDS or state not in STATES:
             raise ValueError(kind)
@@ -109,7 +110,7 @@ class Ledger:
             rid = f"r-{len(data['resources']) + 1:04d}"
             data["resources"].append({
                 "id": rid, "kind": kind, "hypervisor_id": hypervisor_id, "name": name, "ref": ref,
-                "location": location, "slot": slot, "created_at": _now(), "state": state,
+                "location": location, "slot": slot, "created_at": _now(), "state": state, "added_by": added_by,
             })  # fmt: skip
             self._write(data)
             return rid
@@ -127,6 +128,17 @@ class Ledger:
                 raise KeyError(rid)
             self._write(data)
 
+    def mark_add_node_done(self, slots: set[str]) -> None:
+        """`bp-cluster-join --add-node` succeeded for these slots: their resources are part of the cluster now (D-73)."""
+        with self._lock:
+            data = self.read()
+            if data is None:
+                raise bad_ledger()
+            for r in data["resources"]:
+                if r.get("added_by") == "add_node" and r.get("slot") in slots:
+                    r["add_node_done"] = True
+            self._write(data)
+
     def find(self, hypervisor_id: str, kind: str, name: str) -> dict[str, Any] | None:
         for r in reversed(self.live_resources()):
             if (r.get("hypervisor_id"), r.get("kind"), r.get("name")) == (hypervisor_id, kind, name):
@@ -140,3 +152,9 @@ class Ledger:
                 raise ManagerError(404, "no_ledger", "배포 기록이 없습니다.", "아직 배포하지 않았습니다.")
             data["cluster_join_started"] = True
             self._write(data)
+
+
+def is_open_add_node(r: dict[str, Any]) -> bool:
+    """Resource made by an add-node job whose join has not finished: the only kind a slot cleanup may touch after
+    cluster-join started (D-73)."""
+    return r.get("added_by") == "add_node" and not r.get("add_node_done")

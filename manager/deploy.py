@@ -20,7 +20,7 @@ from . import ovfprops, seediso, validation
 from .errors import ManagerError
 from .hypervisor.base import CreatedResource, Hypervisor, VmSpec
 from .jobs import Job, JobContext
-from .ledger import Ledger
+from .ledger import Ledger, is_open_add_node
 from .project import Project, Server
 from .state import AppState
 from .vmssh import deploy_key_pem, error_of, failure, join_of, join_waiting_hc, read_status, stage_of
@@ -142,12 +142,15 @@ class DeployService:
         data = ledger.read()
         if srv is None or data is None:
             raise ManagerError(404, "no_vm", f"{slot} VM을 찾을 수 없습니다.", "배포를 먼저 시작하세요.")
-        if data.get("cluster_join_started"):
+        mine = [r for r in ledger.live_resources() if r.get("slot") == slot]
+        # D-73: after the join started only a new VM of a failed add-node may be retried
+        scoped = bool(srv.template) and all(is_open_add_node(r) for r in mine)
+        if data.get("cluster_join_started") and not scoped:
             raise ManagerError(
                 409, "cluster_join_started", "클러스터 구성이 시작되어 VM 단위 재시도를 할 수 없습니다.",
-                "11단계에서 실패 단계부터 [이어서 하기]를 쓰세요.",
+                "11단계에서 실패 단계부터 [이어서 하기]를 쓰세요. 증설 도중 실패한 새 서버는 증설 화면에서 다시 시작합니다.",
             )  # fmt: skip
-        mine = [r for r in ledger.live_resources() if r.get("slot") == slot]
+        added_by = "add_node" if scoped and data.get("cluster_join_started") else "deploy"
         vm_made = any(r["kind"] == "vm" and r.get("state") == "created" for r in mine)
         if not vm_made:
             if mine:
@@ -158,7 +161,7 @@ class DeployService:
             self.check_ready()
             self.state.deploy_runtime.pop(slot, None)
             self.state.status_cache.pop(slot, None)
-            return self.state.jobs.submit("vm_retry", lambda ctx: self._run_deploy(ctx, {slot}))
+            return self.state.jobs.submit("vm_retry", lambda ctx: self._run_deploy(ctx, {slot}, added_by))
         status = self.status(fresh=True)
         vm = next((v for v in status["vms"] if v["slot"] == slot), None)
         err = (vm or {}).get("error")
@@ -184,7 +187,7 @@ class DeployService:
         return self.state.jobs.submit("vm_retry", run)
 
     # ---- the job ---------------------------------------------------------------------------------------
-    def _run_deploy(self, ctx: JobContext, only: set[str] | None = None) -> dict[str, Any]:
+    def _run_deploy(self, ctx: JobContext, only: set[str] | None = None, added_by: str = "deploy") -> dict[str, Any]:
         state, project, ledger = self.state, self.project(), self.ledger()
         servers = [s for s in project.servers if only is None or s.slot in only]
         answer = validation.build_answer(project)
@@ -200,7 +203,7 @@ class DeployService:
                 if (s.hypervisor_id, pool) in refs:
                     continue
                 if hv.uploads_image:
-                    refs[(s.hypervisor_id, pool)] = self._ensure_image(ctx, hv, s.hypervisor_id, pool, image_path, sha, ledger)
+                    refs[(s.hypervisor_id, pool)] = self._ensure_image(ctx, hv, s.hypervisor_id, pool, image_path, sha, ledger, added_by)
                 else:  # VMware: the OVA goes with every VM, nothing is left on the host
                     refs[(s.hypervisor_id, pool)] = hv.register_local_image(str(image_path), pool, sha)
             total = len(servers)
@@ -209,22 +212,23 @@ class DeployService:
                 ctx.progress(40 + 60 * i // total, f"{s.hostname}: VM 만들기")
                 hv = hvs[str(s.hypervisor_id)]
                 hv.on_progress = lambda pct, step, i=i: ctx.progress(40 + 60 * (i * 100 + pct) // (total * 100), step)
-                vm_refs[s.slot] = self._create_one(ctx, hv, s, answer, refs, ledger)
+                vm_refs[s.slot] = self._create_one(ctx, hv, s, answer, refs, ledger, added_by)
             ctx.log(f"VM {total}대를 만들고 전원을 켰습니다. first-boot가 진행됩니다.")
-            if only is None:
-                self._anti_affinity(ctx, hvs, project, vm_refs, ledger)
+            if added_by == "deploy":  # an add-node server never belongs to a redundant pair (V-27)
+                self._anti_affinity(ctx, hvs, project, vm_refs, ledger, only)
             return {"vms": total}
         finally:
             for hv in hvs.values():
                 hv.close()
 
     def _ensure_image(
-        self, ctx: JobContext, hv: Hypervisor, hv_id: str, pool: str, path: Path, sha: str, ledger: Ledger
+        self, ctx: JobContext, hv: Hypervisor, hv_id: str, pool: str, path: Path, sha: str, ledger: Ledger,
+        added_by: str = "deploy",
     ) -> str:
         if hv.has_image(pool, sha):
             ctx.log(f"{hv_id}: 같은 이미지가 이미 {pool}에 있어 업로드를 건너뜁니다. (기록하지 않음)")
             return hv.image_location(pool, sha)
-        rid = ledger.add("image", hv_id, path.name, hv.image_location(pool, sha), f"pool:{pool}", None)
+        rid = ledger.add("image", hv_id, path.name, hv.image_location(pool, sha), f"pool:{pool}", None, added_by=added_by)
         ctx.log(f"{hv_id}: 이미지를 {pool}에 올립니다.")
 
         def progress(pct: int, step: str) -> None:
@@ -248,7 +252,7 @@ class DeployService:
         spec = VmSpec(
             slot=s.slot, hostname=s.hostname, vcpu=s.vcpu, memory_gb=s.memory_gb, data_disk_gb=s.data_disk_gb,
             full_copy=s.full_copy, placement=s.placement.model_dump(), image_ref=image_ref,
-            topology=project.topology or "", input_mode=mode,
+            topology=project.topology or "", template=s.template or "", input_mode=mode,
         )  # fmt: skip
         if mode == "seed_iso":
             spec.seed_iso = seediso.build_seed_iso(s.hostname, answer, None, self.state.passphrase)
@@ -257,7 +261,8 @@ class DeployService:
         return spec
 
     def _create_one(
-        self, ctx: JobContext, hv: Hypervisor, s: Server, answer: dict, refs: dict[tuple[str, str], str], ledger: Ledger
+        self, ctx: JobContext, hv: Hypervisor, s: Server, answer: dict, refs: dict[tuple[str, str], str], ledger: Ledger,
+        added_by: str = "deploy",
     ) -> str:
         hv_id = str(s.hypervisor_id)
         pool = str(s.placement.pool or s.placement.datastore)
@@ -267,12 +272,13 @@ class DeployService:
             ids: dict[tuple[str, str], str] = {}
             for planned in hv.planned_resources(spec):  # written BEFORE anything is made
                 ids[(planned.kind, planned.name)] = ledger.add(
-                    planned.kind, hv_id, planned.name, planned.ref, planned.location, s.slot
+                    planned.kind, hv_id, planned.name, planned.ref, planned.location, s.slot, added_by=added_by
                 )
 
             def on_created(res: CreatedResource) -> None:
-                rid = ids.get((res.kind, res.name)) or ledger.add(res.kind, hv_id, res.name, res.ref, res.location, s.slot)
-                ledger.update(rid, state="created", ref=res.ref, location=res.location)
+                rid = ids.get((res.kind, res.name)) or ledger.add(res.kind, hv_id, res.name, res.ref, res.location, s.slot, added_by=added_by)
+                extra = {"instance_uuid": res.instance_uuid} if res.instance_uuid else {}
+                ledger.update(rid, state="created", ref=res.ref, location=res.location, **extra)
                 ctx.log(f"{s.hostname}: {res.kind} {res.name} 생성")
 
             ref = hv.create_vm(spec, on_created)
@@ -291,16 +297,27 @@ class DeployService:
             raise
 
     def _anti_affinity(
-        self, ctx: JobContext, hvs: dict[str, Hypervisor], project: Project, vm_refs: dict[str, str], ledger: Ledger
+        self, ctx: JobContext, hvs: dict[str, Hypervisor], project: Project, vm_refs: dict[str, str], ledger: Ledger,
+        only: set[str] | None = None,
     ) -> None:
-        """Optional DRS VM-VM rules for redundant pairs (default off). A failure here never fails the deploy."""
+        """Optional DRS VM-VM rules for redundant pairs (default off). A failure here never fails the deploy.
+
+        `only` is set after "실패한 VM만 다시 만들기": the other VMs keep their ledger refs, the rule that lists the
+        recreated VM is edited (or made again) so the new VM is in it.
+        """
         if not project.options.drs_anti_affinity:
             return
         cluster = (validation.topology_def(project) or {}).get("cluster")
         if not cluster:
             return
+        if only is not None:  # members that were not made now: their refs come from the ledger
+            for r in ledger.live_resources():
+                if r.get("kind") == "vm" and r.get("state") == "created" and r.get("ref") and str(r.get("slot")) not in vm_refs:
+                    vm_refs[str(r["slot"])] = str(r["ref"])
         by_slot = {s.slot: s for s in project.servers}
         for path, slots in validation.pair_groups(cluster):
+            if only is not None and not (set(slots) & only):
+                continue
             members = [by_slot[x] for x in slots if x in by_slot and x in vm_refs]
             for hv_id in sorted({str(m.hypervisor_id) for m in members}):
                 hv = hvs.get(hv_id)
@@ -312,14 +329,15 @@ class DeployService:
                     if len(group) < 2:
                         continue
                     name = f"bp-{project.site_name}-{path.removeprefix('cluster.').replace('.', '-').replace('_', '-')}"
-                    rid = ledger.add("drs_rule", hv_id, name, "", f"cluster:{cl}", None)
+                    known = next((r for r in ledger.live_resources() if r.get("kind") == "drs_rule" and r.get("name") == name and r.get("hypervisor_id") == hv_id), None)
+                    rid = str(known["id"]) if known else ledger.add("drs_rule", hv_id, name, "", f"cluster:{cl}", None)
                     try:
                         res = hv.create_anti_affinity_rule(cl, name, [vm_refs[m.slot] for m in group])
                     except ManagerError as e:
                         ctx.log(f"DRS 규칙 {name}을(를) 만들지 못했습니다(배포는 계속): {e.message}")
                         continue
                     ledger.update(rid, state="created", ref=res.ref, location=res.location)
-                    ctx.log(f"DRS anti-affinity 규칙 {name} 생성 ({', '.join(m.hostname for m in group)})")
+                    ctx.log(f"DRS anti-affinity 규칙 {name} {'수정' if known else '생성'} ({', '.join(m.hostname for m in group)})")
 
     # ---- status ------------------------------------------------------------------------------------------
     def status(self, fresh: bool = False) -> dict[str, Any]:

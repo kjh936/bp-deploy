@@ -20,6 +20,7 @@ from . import catalogs, validation
 from .deploy import DeployService
 from .errors import ManagerError
 from .jobs import Job, JobContext
+from .ledger import is_open_add_node
 from .project import Project, Server
 from .state import AppState
 from .vmssh import failure
@@ -30,7 +31,7 @@ RELEASE_PATH = "/etc/bp-deploy/cluster-release.json"
 ANSWER_PATH = "/etc/bp-deploy/answer.add-node.yaml"
 PLACEMENT_PATH = "/etc/bp-deploy/placement.add-node.yaml"
 IMAGE_NAME_RE = re.compile(r"^bp-(?P<bp>.+)-ol(?P<os>\d+(?:\.\d+)*)-b(?P<build>\d+)\.(?:qcow2|ova)$")
-PAIRED_KEYS = ("config_db", "reporting_db", "mongo", "redis", "config_servers")  # catalog roles with paired: true (V-27)
+LIVE = ("creating", "created", "delete_failed")
 EXIT_OPERATOR = 7  # exit-codes.md: operator action needed (H&C), not an error
 
 
@@ -49,24 +50,16 @@ def parse_image_name(path: str) -> dict[str, str]:
     }  # fmt: skip
 
 
-def _paired_slots(cluster: dict[str, Any]) -> dict[str, str]:
-    """slot -> first paired catalog role it holds (config-db, reporting-db, mongo, redis, sentinel, config-server)."""
-    out: dict[str, str] = {}
-
-    def mark(role: str, *vals: Any) -> None:
-        for v in vals:
-            for slot in v if isinstance(v, list) else [v]:
-                if slot:
-                    out.setdefault(str(slot), role)
-
-    cdb, rdb, mongo, redis = (cluster.get(k) or {} for k in ("config_db", "reporting_db", "mongo", "redis"))
-    mark("config-db", cdb.get("master"), cdb.get("slave"))
-    mark("reporting-db", rdb.get("master"), rdb.get("slave"))
-    mark("mongo", mongo.get("members"), mongo.get("arbiter"))
-    mark("redis", redis.get("master"), redis.get("replica"))
-    mark("sentinel", redis.get("sentinels"))
-    mark("config-server", cluster.get("config_servers"))
-    return out
+def _cluster_names(cluster: Any) -> set[str]:
+    """Every slot name that appears anywhere in the topology's cluster section (D-75: any role except the catalog's
+    host_assignable_roles blocks an add-node; a template slot listed in the cluster section holds such a role)."""
+    if isinstance(cluster, str):
+        return {cluster}
+    if isinstance(cluster, dict):
+        return set().union(*(_cluster_names(v) for v in cluster.values())) if cluster else set()
+    if isinstance(cluster, list):
+        return set().union(*(_cluster_names(v) for v in cluster)) if cluster else set()
+    return set()
 
 
 class AddNodeService:
@@ -92,13 +85,25 @@ class AddNodeService:
         topo = validation.topology_def(project)
         slots = topo.get("slots") or {}
         sizes = catalogs.topologies().get("sizes") or {}
-        taken = {s.slot for s in project.servers}
-        names = {s.hostname for s in project.servers}
+        resume = {s.slot: s for s in project.servers if s.slot in self.resumable_slots(project)}
+        taken = {s.slot for s in project.servers} - set(resume)
+        names = {s.hostname for s in project.servers if s.slot not in resume}
         if not raw:
             raise ManagerError(400, "no_servers", "추가할 서버가 없습니다.", "서버를 한 대 이상 입력하세요.")
         out: list[Server] = []
         for s in raw:
             s = s.model_copy(deep=True)
+            old = resume.get(s.slot)
+            if old is not None:
+                # a new server whose add-node stopped half way: asking again for the same server continues it
+                if (s.hostname, s.ip) != (old.hostname, old.ip):
+                    raise ManagerError(
+                        422, "bad_new_server", f"{s.slot}는 증설이 끝나지 않은 서버입니다. 호스트명과 IP를 바꿀 수 없습니다.",
+                        f"같은 값({old.hostname}, {old.ip})으로 다시 시작하거나, [실패한 VM만 다시 만들기]로 지운 뒤 새로 입력하세요.",
+                    )  # fmt: skip
+                names.add(old.hostname)
+                out.append(old.model_copy(deep=True))
+                continue
             template = s.template or (re.sub(r"\d+$", "", s.slot) + "1")
             if template not in slots:
                 raise ManagerError(
@@ -108,7 +113,7 @@ class AddNodeService:
             if s.slot in taken or s.hostname in names or not s.hostname or not s.ip:
                 raise ManagerError(
                     422, "bad_new_server", f"{s.slot}의 슬롯 이름, 호스트명 또는 IP가 비었거나 이미 쓰고 있습니다.",
-                    "새 서버마다 겹치지 않는 슬롯 이름(예: rtp3), 호스트명, IP를 입력하세요.",
+                    "새 서버마다 겹치지 않는 슬롯 이름(예: rtp3), 호스트명, IP를 입력하세요. 증설 도중 실패한 서버를 이어서 하려면 같은 값으로 다시 시작하세요.",
                 )  # fmt: skip
             size = sizes.get((slots[template] or {}).get("size", "")) or {}
             s.vcpu = s.vcpu or int(size.get("vcpu", 0))
@@ -119,6 +124,18 @@ class AddNodeService:
             names.add(s.hostname)
             out.append(s)
         return out
+
+    def resumable_slots(self, project: Project) -> set[str]:
+        """Add-node servers (template set) that are in the project but not part of the cluster yet: no resource at all
+        or only open ones (ledger added_by add_node, not add_node_done). Asking for them again continues the add-node."""
+        data = self.deploy.ledger().read()
+        if data is None:
+            return set()
+        live = [r for r in data["resources"] if r.get("state") in LIVE]
+        return {
+            s.slot for s in project.servers
+            if s.template and all(is_open_add_node(r) for r in live if r.get("slot") == s.slot)
+        }
 
     def read_release(self) -> dict[str, Any] | None:
         """cluster-release.json from the controller (state.md section 4). None when it is missing or unreadable."""
@@ -174,27 +191,47 @@ class AddNodeService:
                 f"이미지 빌드 번호({image['build']})가 클러스터({release.get('image_build') or '알 수 없음'})와 다릅니다.",
                 "OS 패치 수준이 다를 수 있습니다. 의도한 이미지인지 확인하세요.",
             ))  # fmt: skip
-        # V-27: only N+1 roles may be added
+        # V-27 (D-75): only the catalog's host_assignable_roles may be added. A template slot named anywhere in the
+        # topology's cluster section holds a cluster role (DB, Mongo, Redis, Config Server, Web, Users Auth, ...).
         cluster = validation.topology_def(project).get("cluster") or {}
-        paired = _paired_slots(cluster)
+        in_cluster = _cluster_names(cluster)
+        blocked: set[str] = set()
         for s in news:
-            role = paired.get(s.template or "")
-            if role:
+            if s.template in in_cluster:
+                blocked.add(s.hostname)
                 out.append(validation.finding(
                     "V-27", "ERROR", f"servers[{s.slot}]",
-                    f"{s.hostname or s.slot}가 짝이 있는 역할({role})을 따라 하므로 증설할 수 없습니다.",
-                    "RTP, 상담원 연결 멀티플렉서 같은 N+1 역할만 증설합니다. DB·Mongo·Redis·Config Server는 대상이 아닙니다.",
+                    f"{s.hostname or s.slot}가 클러스터 역할(DB, Mongo, Redis, Config Server, Web 등)이 있는 슬롯({s.template})을 따라 하므로 증설할 수 없습니다.",
+                    "RTP처럼 짝이 없는 서버만 증설합니다. DB·Mongo·Redis·Config Server·Web·VRRP는 대상이 아닙니다.",
                 ))  # fmt: skip
         # the normal validator and the manager-only checks on the answer file with the new hosts
         grown = project.model_copy(deep=True)
-        grown.servers = list(grown.servers) + news
+        new_slots = {s.slot for s in news}
+        grown.servers = [s for s in grown.servers if s.slot not in new_slots] + news
         for s in news:
             if not s.hypervisor_id or not any(h.id == s.hypervisor_id for h in grown.hypervisors):
                 out.append(validation.finding("ENV-PLACE", "ERROR", f"servers[{s.slot}]", f"{s.slot}의 하이퍼바이저가 지정되지 않았습니다.", "새 서버를 놓을 하이퍼바이저를 고르세요."))
-        result = validation.run_validator(validation.build_answer(grown))
+        grown_answer = validation.build_answer(grown)
+        result = validation.run_validator(grown_answer)
         mine = {f["id"] for f in out if f["id"] in ("V-27", "V-32")}  # bpdeploy may report these too: keep one
         out += [f for f in result.get("findings", []) if f["id"] not in mine]
+        out += self._bpdeploy_add_node(grown_answer, news, blocked)
         out += validation.manager_findings(grown)
+        return out
+
+    @staticmethod
+    def _bpdeploy_add_node(answer: dict[str, Any], news: list[Server], blocked: set[str]) -> list[validation.Finding]:
+        """bpdeploy.validate.validate_add_node (the same V-27 rule the VM and the playbook use) on the grown answer."""
+        try:
+            from bpdeploy.validate import validate_add_node
+        except ImportError:
+            return []
+        out: list[validation.Finding] = []
+        targets = [s.hostname for s in news if s.hostname not in blocked]
+        for f in validate_add_node(answer, targets):
+            if getattr(f, "id", "") != "V-27":
+                continue
+            out.append(validation.finding("V-27", "ERROR", str(getattr(f, "path", "")), str(f.message), str(getattr(f, "hint", ""))))
         return out
 
     # ---- run -------------------------------------------------------------------------------------------------------------------
@@ -212,20 +249,33 @@ class AddNodeService:
         project = self.state.require_project()
         news = self.new_servers(project, raw_servers)
         before = list(project.servers)
+        new_slots = {s.slot for s in news}
+        live = [r for r in ledger.live_resources() if r.get("slot") in new_slots]
+        made = {str(r["slot"]) for r in live if r.get("kind") == "vm" and r.get("state") == "created"}
+        partial = sorted({str(r["slot"]) for r in live} - made)
+        if partial:
+            raise ManagerError(
+                409, "partial_resources", f"{', '.join(partial)}에 만들다 만 자원이 남아 있어 이어서 할 수 없습니다.",
+                "10단계에서 [실패한 VM만 다시 만들기]로 지우고(증설 중 실패한 새 서버만 허용) 증설을 다시 시작하세요.",
+            )  # fmt: skip
         with self.state.lock:
-            project.servers = before + news  # from now on status, retry and cleanup treat them like any slot
+            project.servers = [s for s in before if s.slot not in new_slots] + news  # status, retry and cleanup see them
             try:
                 self.deploy.check_ready()
             except ManagerError:
                 project.servers = before
                 raise
             self.state.save_project()
-        slots = {s.slot for s in news}
+        slots = new_slots
+        to_make = slots - made  # a VM that already exists (an earlier try) is not made again
         names = [s.hostname for s in news]
 
         def run(ctx: JobContext) -> dict[str, Any]:
             ctx.log(f"증설 대상: {', '.join(names)}")
-            self.deploy._run_deploy(ctx, slots)  # noqa: SLF001 - VM creation is the same code as a normal deploy
+            if made:
+                ctx.log(f"이미 만들어 둔 VM은 건너뜁니다: {', '.join(sorted(made))}")
+            if to_make:  # VM creation is the same code as a normal deploy; its ledger entries say added_by add_node
+                self.deploy._run_deploy(ctx, to_make, "add_node")  # noqa: SLF001
             self._wait_firstboot(ctx, slots)
             self._send_inputs(ctx)
             argv = ["bp-cluster-join"]
@@ -233,10 +283,11 @@ class AddNodeService:
                 argv += ["--add-node", name]
             argv += ["--answer", ANSWER_PATH, "--placement", PLACEMENT_PATH]
             rc = self.deploy._controller_run(ctx, argv)  # noqa: SLF001
+            if rc not in (0, EXIT_OPERATOR):
+                raise failure(rc)
+            ledger.mark_add_node_done(slots)  # from now on these VMs belong to the cluster: no slot cleanup (D-73)
             if rc == EXIT_OPERATOR:
                 ctx.log("새 서버의 H&C 등록 체크리스트를 확인하고 Service Provider에서 등록하세요.")
-            elif rc != 0:
-                raise failure(rc)
             return {"added": names}
 
         return self.state.jobs.submit("add_node", run)
@@ -273,7 +324,7 @@ class AddNodeService:
                 err = v.get("error") or {}
                 raise ManagerError(
                     502, "firstboot_failed", f"{v['hostname']}의 first-boot가 실패했습니다: {err.get('message', '')}",
-                    "10단계에서 [재시도] 또는 [실패한 VM만 다시 만들기]를 쓴 뒤 증설을 다시 시작하세요.",
+                    "10단계에서 새 서버의 [재시도] 또는 [실패한 VM만 다시 만들기]를 쓴 뒤, 증설 화면에서 같은 서버로 증설을 다시 시작하세요(이미 만든 VM은 건너뜁니다).",
                 )  # fmt: skip
             line = ", ".join(f"{v['hostname']}={v['stage']}" for v in mine)
             if line != last:

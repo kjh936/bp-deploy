@@ -418,9 +418,8 @@ class VmwareHypervisor(Hypervisor):
         ds = str(spec.placement.get("datastore") or "")
         loc = f"datastore:{ds}"
         if spec.input_mode == "seed_iso":
-            with self._api("배치 확인"):
-                dc = str(self._target(spec.placement)["datacenter"].name)
-            out.append(CreatedResource("seed_iso", f"seed-{spec.hostname}.iso", f"{dc}|{self.seed_path(ds, spec.hostname)}", loc))
+            # ref stays "" until the file really exists (on_created sets it): a planned path may belong to somebody else's file
+            out.append(CreatedResource("seed_iso", f"seed-{spec.hostname}.iso", "", loc))
         out.append(CreatedResource("vm", spec.hostname, "", loc))
         return out
 
@@ -473,7 +472,7 @@ class VmwareHypervisor(Hypervisor):
                 "이 도구가 만들지 않은 VM은 건드리지 않습니다. 호스트명을 바꾸거나 기존 VM을 직접 정리하세요.",
             )  # fmt: skip
         descriptor = read_ova_descriptor(spec.image_ref)
-        opt = option_id(spec.topology, spec.slot)
+        opt = option_id(spec.topology, spec.template or spec.slot)  # add-node: the new slot has no option of its own
         if opt not in ova_option_ids(descriptor):
             raise ManagerError(
                 422, "no_deployment_option", f"OVA에 배포 옵션 '{opt}'이(가) 없습니다.",
@@ -496,7 +495,8 @@ class VmwareHypervisor(Hypervisor):
         try:
             self._wait_lease(lease)
             vm = lease.info.entity  # exists from here: the ledger must know it before the upload starts
-            on_created(CreatedResource("vm", spec.hostname, str(vm._moId), f"datastore:{t['datastore'].name}"))  # noqa: SLF001
+            uuid = str(getattr(getattr(vm, "config", None), "instanceUuid", "") or "")
+            on_created(CreatedResource("vm", spec.hostname, str(vm._moId), f"datastore:{t['datastore'].name}", uuid))  # noqa: SLF001
             self._upload_disks(lease, result.fileItem, spec.image_ref, spec.hostname)
             lease.HttpNfcLeaseComplete()
         except BaseException:
@@ -620,8 +620,13 @@ class VmwareHypervisor(Hypervisor):
             vms = [self._vm_by_ref(r) for r in vm_refs]
             if any(v is None for v in vms) or len(vms) < 2:
                 raise ManagerError(409, "drs_vm_missing", "DRS 규칙에 넣을 VM을 찾지 못했습니다.", "VM이 만들어졌는지 확인하세요.")
-            rule = vim.cluster.AntiAffinityRuleSpec(name=name, enabled=True, mandatory=False, vm=vms)
-            spec = vim.cluster.ConfigSpecEx(rulesSpec=[vim.cluster.RuleSpec(operation="add", info=rule)])
+            have = next((r for r in (getattr(cl.configurationEx, "rule", None) or []) if r.name == name), None)
+            if have is not None:  # a recreated VM joins the rule that exists (the old VM left it when it was deleted)
+                rule = vim.cluster.AntiAffinityRuleSpec(key=have.key, name=name, enabled=True, mandatory=False, vm=vms)
+                spec = vim.cluster.ConfigSpecEx(rulesSpec=[vim.cluster.RuleSpec(operation="edit", info=rule)])
+            else:
+                rule = vim.cluster.AntiAffinityRuleSpec(name=name, enabled=True, mandatory=False, vm=vms)
+                spec = vim.cluster.ConfigSpecEx(rulesSpec=[vim.cluster.RuleSpec(operation="add", info=rule)])
             self._wait_task(cl.ReconfigureComputeResource_Task(spec=spec, modify=True), "DRS 규칙 만들기")
             return CreatedResource("drs_rule", name, f"{cl._moId}|{name}", f"cluster:{cluster}")  # noqa: SLF001
 
@@ -665,13 +670,25 @@ class VmwareHypervisor(Hypervisor):
             vm = self._vm_by_ref(ref)
             return (getattr(vm.guest, "ipAddress", None) or None) if vm is not None else None
 
+    @staticmethod
+    def _check_identity(vm: Any, ref: str, instance_uuid: str, name: str) -> None:
+        """A moref can be reused. Destroy only the VM the ledger describes: same instance UUID and name."""
+        have_uuid = str(getattr(getattr(vm, "config", None), "instanceUuid", "") or "")
+        have_name = str(getattr(vm, "name", "") or "")
+        if (instance_uuid and have_uuid != instance_uuid) or (name and have_name != name):
+            raise ManagerError(
+                409, "vm_identity_mismatch", f"{ref}가 가리키는 VM이 배포 기록의 VM({name or ref})과 다릅니다.",
+                "다른 VM이 같은 ID를 받았을 수 있어 지우지 않았습니다. vSphere에서 직접 확인하고, 이 VM이 아니면 기록만 정리하세요.",
+            )  # fmt: skip
+
     # ---- delete (by ref only) ----------------------------------------------------------------------------------------------------------
-    def delete_resource(self, kind: str, ref: str) -> None:
+    def delete_resource(self, kind: str, ref: str, instance_uuid: str = "", name: str = "") -> None:
         with self._api("자원 삭제"):
             if kind == "vm":
                 vm = self._vm_by_ref(ref)
                 if vm is None:
                     return  # already gone (for example the lease was aborted)
+                self._check_identity(vm, ref, instance_uuid, name)
                 if str(vm.runtime.powerState) == "poweredOn":
                     self._wait_task(vm.PowerOffVM_Task(), "전원 끄기")
                 self._wait_task(vm.Destroy_Task(), "VM 삭제")

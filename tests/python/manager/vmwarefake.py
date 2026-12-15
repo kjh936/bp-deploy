@@ -112,7 +112,7 @@ class Cloud:
             vim.VirtualMachine, moid, name=name,
             runtime=type("R", (), {"powerState": property(lambda s: state["power"])})(),
             guest=SimpleNamespace(ipAddress="10.0.0.50"),
-            config=SimpleNamespace(hardware=SimpleNamespace(device=devices if devices is not None else self.default_devices())),
+            config=SimpleNamespace(instanceUuid=f"uuid-{moid}", hardware=SimpleNamespace(device=devices if devices is not None else self.default_devices())),
             PowerOnVM_Task=power_on, PowerOffVM_Task=power_off, Destroy_Task=destroy, ReconfigVM_Task=reconfig,
         )  # fmt: skip
         return vm
@@ -156,6 +156,8 @@ class Cloud:
                 if rs.operation == "add":
                     rs.info.key = 1000 + len(cloud.rule_list)
                     cloud.rule_list.append(rs.info)
+                elif rs.operation == "edit":
+                    cloud.rule_list[:] = [rs.info if r.key == rs.info.key else r for r in cloud.rule_list]
                 else:
                     cloud.rule_list[:] = [r for r in cloud.rule_list if r.key != rs.removeKey]
             return Task()

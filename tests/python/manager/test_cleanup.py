@@ -82,8 +82,9 @@ def test_full_cleanup_is_blocked_after_cluster_join_started(client, app, farm, v
     r = client.post("/api/deploy/cleanup", json={"confirm_id": pv["confirm_id"]})
     assert r.status_code == 409 and r.json()["error"]["code"] == "cluster_join_started"
     assert farm.by_id["kvm-01"].deleted == []
-    # recreate_vm for one VM is still previewable (but never the whole deploy)
-    assert client.post("/api/deploy/cleanup/preview", json={"mode": "recreate_vm", "slot": "rtp2"}).status_code == 200
+    # D-73: a slot of the original deploy cannot be recreated either
+    r = client.post("/api/deploy/cleanup/preview", json={"mode": "recreate_vm", "slot": "rtp2"})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "cluster_join_started"
 
 
 def test_entries_without_ref_are_closed_but_never_deleted_by_name(client, app, farm, ready):
@@ -109,10 +110,10 @@ def test_delete_failure_keeps_the_entry_and_reports(client, app, farm, ready):
     deploy(client, app)
     real = fake.delete_resource
 
-    def flaky(kind, ref):
+    def flaky(kind, ref, *rest):
         if kind == "seed_iso" and ref.endswith("seed-bp-app1.iso"):
             raise ManagerError(502, "kvm_command_failed", "파일 삭제에 실패했습니다.", "")
-        real(kind, ref)
+        real(kind, ref, *rest)
 
     fake.delete_resource = flaky  # type: ignore[method-assign]
     _shown, job = run_cleanup(client, app, "all")

@@ -47,7 +47,8 @@ def vmware_properties(project: Project, answer: dict[str, Any], server: Server, 
     topo = (catalogs.topologies().get("topologies") or {}).get(project.topology or "", {}) or {}
     site = answer["site"]
     c = project.common
-    wizard = project.topology == "single" or bool(topo.get("wizard_slot_fields"))
+    # An add-node server (template set) has no wizard fields in the OVA: it gets the grown answer file instead.
+    wizard = not server.template and (project.topology == "single" or bool(topo.get("wizard_slot_fields")))
     props: dict[str, str] = {}
 
     def put(key: str, value: Any) -> None:
@@ -88,7 +89,7 @@ def vmware_properties(project: Project, answer: dict[str, Any], server: Server, 
     if mode == "guestinfo":
         # the VM has no ovfEnv: bpdeploy/inputs.py finds the deployment option through this marker (D-31)
         topology = project.topology or ""
-        slot = server.slot
+        slot = server.template or server.slot  # deployment options exist only for catalog slots
         if topology:
             props[f"bp.option.{topology}.{slot}"] = "1"
     return props

@@ -10,7 +10,8 @@
 Rules (CLAUDE.md rule 7, T-23):
 - Nothing is deleted without a preview that the person saw and confirmed (confirm_id from preview()).
 - Resources are found by `ref` from the ledger, never by name. A VM with the same name that is not in the ledger survives.
-- After cluster-join has started, "all" is refused (partial deletion of replicated DBs makes things worse).
+- After cluster-join has started, "all" is refused, and so is recreate_vm except for the open resources of a failed
+  add-node (ledger added_by add_node, not add_node_done; D-73) (partial deletion of replicated DBs makes things worse).
 - An entry without a ref (state "creating", never confirmed) is closed in the ledger without touching the hypervisor.
 """
 
@@ -22,7 +23,7 @@ from typing import Any
 from .errors import ManagerError
 from .hypervisor.base import Hypervisor
 from .jobs import ACTIVE, Job, JobContext
-from .ledger import Ledger
+from .ledger import Ledger, is_open_add_node
 from .state import AppState
 
 LIVE = ("creating", "created", "delete_failed")
@@ -39,7 +40,7 @@ def _need_ledger(ledger: Ledger) -> dict[str, Any]:
     return data
 
 
-def _check_mode(mode: str, data: dict[str, Any]) -> None:
+def _check_mode(mode: str, data: dict[str, Any], slot: str | None = None) -> None:
     if mode not in MODES:
         raise ManagerError(400, "bad_mode", "정리 방식이 올바르지 않습니다.", "recreate_vm, all, seed_iso 중에서 고르세요.")
     if mode == "seed_iso" and not data.get("cluster_join_started"):
@@ -47,6 +48,14 @@ def _check_mode(mode: str, data: dict[str, Any]) -> None:
             409, "join_not_done", "클러스터 구성이 끝나기 전에는 seed ISO를 지울 수 없습니다.",
             "11, 12단계를 마친 뒤(H&C 등록 완료) 다시 시도하세요.",
         )  # fmt: skip
+    if mode == "recreate_vm" and data.get("cluster_join_started"):
+        # D-73: after the join started only a new VM of a failed add-node may be deleted and made again
+        mine = [r for r in data["resources"] if r.get("slot") == slot and r.get("state") in LIVE]
+        if not mine or not all(is_open_add_node(r) for r in mine):
+            raise ManagerError(
+                409, "cluster_join_started", "클러스터 구성이 시작되어 이 VM을 다시 만들 수 없습니다.",
+                "증설 도중 실패한 새 서버만 다시 만들 수 있습니다. 기존 서버는 11단계에서 실패 단계부터 [이어서 하기]만 쓰세요.",
+            )  # fmt: skip
     if mode == "all" and data.get("cluster_join_started"):
         raise ManagerError(
             409, "cluster_join_started", "클러스터 구성이 시작되어 전체 정리를 할 수 없습니다.",
@@ -57,7 +66,7 @@ def _check_mode(mode: str, data: dict[str, Any]) -> None:
 def preview(state: AppState, ledger: Ledger, mode: str, slot: str | None) -> dict[str, Any]:
     """The list the person must confirm. Nothing is deleted here."""
     data = _need_ledger(ledger)
-    _check_mode(mode, data)
+    _check_mode(mode, data, slot)
     live = [r for r in data["resources"] if r.get("state") in LIVE]
     if mode == "seed_iso":
         live = [r for r in live if r["kind"] == "seed_iso"]
@@ -81,7 +90,7 @@ def start(state: AppState, ledger: Ledger, confirm_id: str) -> Job:
             "먼저 [정리 대상 보기]로 지울 목록을 확인한 뒤 [삭제]를 누르세요.",
         )  # fmt: skip
     data = _need_ledger(ledger)
-    _check_mode(plan["mode"], data)  # cluster-join may have started after the preview
+    _check_mode(plan["mode"], data, plan.get("slot"))  # cluster-join may have started after the preview
     if any(j.kind in BUSY_KINDS and j.state in ACTIVE for j in state.jobs.list()):
         raise ManagerError(409, "job_running", "배포나 클러스터 작업이 진행 중이라 지울 수 없습니다.", "작업이 끝난 뒤 다시 시도하세요.")
     del state.cleanup_previews[confirm_id]
@@ -113,7 +122,7 @@ def _run(state: AppState, ledger: Ledger, ctx: JobContext, mode: str, ids: list[
                     vm = next((x for x in data["resources"] if x["kind"] == "vm" and x.get("slot") == r.get("slot") and x.get("ref") and x.get("state") == "created"), None)
                     if vm is not None:
                         hv.detach_seed_iso(str(vm["ref"]), str(r["ref"]))
-                hv.delete_resource(str(r["kind"]), str(r["ref"]))
+                hv.delete_resource(str(r["kind"]), str(r["ref"]), str(r.get("instance_uuid") or ""), str(r["name"]) if r["kind"] == "vm" else "")
             except ManagerError as e:
                 ledger.update(r["id"], state="delete_failed")
                 ctx.log(f"{label}: 삭제 실패 - {e.message} {e.hint}".strip())

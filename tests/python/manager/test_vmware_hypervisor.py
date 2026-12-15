@@ -123,7 +123,7 @@ def test_esxi_seed_iso_goes_to_datastore_and_cdrom(tmp_path):
     s = spec(tmp_path, mode="seed_iso", cluster=None)
     plan = hv.planned_resources(s)
     assert [(r.kind, r.name) for r in plan] == [("seed_iso", "seed-bp-db1.iso"), ("vm", "bp-db1")]
-    assert plan[0].ref == "ha-datacenter|[ds1] bp-seed/seed-bp-db1.iso" and plan[1].ref == ""
+    assert plan[0].ref == "" and plan[1].ref == ""  # the ISO ref is set only after the upload worked (QA 8)
     created = []
     hv.create_vm(s, created.append)
     cisp = next(v for k, v in cloud.calls if k == "import_spec")
@@ -137,6 +137,7 @@ def test_esxi_seed_iso_goes_to_datastore_and_cdrom(tmp_path):
     assert cd[0].operation == "edit" and cd[0].device.backing.fileName == "[ds1] bp-seed/seed-bp-db1.iso"
     assert cd[0].device.connectable.startConnected is True
     assert [r.kind for r in created] == ["vm", "seed_iso"]
+    assert created[1].ref == "ha-datacenter|[ds1] bp-seed/seed-bp-db1.iso"
     assert ("mkdir", "[ds1] bp-seed") in cloud.calls
 
 
