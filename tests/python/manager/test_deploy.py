@@ -407,11 +407,6 @@ def test_cleanup_preview_input_errors(client, app, ready):
     assert client.post("/api/deploy/cleanup/preview", json={"mode": "recreate_vm", "slot": "nope"}).status_code == 404
 
 
-def test_cleanup_and_retry_stay_501_until_stage_3(client, ready):
-    assert client.post("/api/deploy/cleanup", json={"confirm_id": "c-x"}).status_code == 501
-    assert client.post("/api/deploy/vms/db1/retry").status_code == 501
-
-
 def test_status_before_any_deploy_is_empty(client, ready):
     assert client.get("/api/deploy/status").json() == {"deploy_id": None, "cluster_join_started": False, "vms": []}
     assert isinstance(client, TestClient)

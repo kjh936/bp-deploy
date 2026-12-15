@@ -53,7 +53,7 @@ class AppState:
         self.status_ttl = 2.0  # seconds a VM status stays cached (the screen polls every 2 s)
         self.deploy_runtime: dict[str, dict[str, Any]] = {}  # slot -> {"stage", "error"} of this run
         self.status_cache: dict[str, tuple[float, dict[str, Any]]] = {}
-        self.cleanup_previews: dict[str, list[dict[str, Any]]] = {}  # confirm_id -> resources shown to the person
+        self.cleanup_previews: dict[str, dict[str, Any]] = {}  # confirm_id -> {mode, slot, ids} shown to the person
         self.lock = threading.RLock()
         self.shutdown_requested = False
         self.jobs = JobStore(lambda: self.project_path.parent if self.project_path else None, self.secret_values)

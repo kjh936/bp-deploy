@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import hashlib
 import re
-import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -29,6 +28,13 @@ from .vmssh import deploy_key_pem, error_of, failure, join_of, join_waiting_hc, 
 STAGES = ("pending", "disk", "power_on", "firstboot", "done", "failed")
 STEP_RE = re.compile(r"^J\d{2}$")
 LIVE = ("creating", "created", "delete_failed")
+
+
+def _steps_from(step: str) -> list[str]:
+    """first-boot steps from `step` to F90 (bp-firstboot --rerun takes a list; each run is idempotent)."""
+    from bpdeploy.runner import FIRSTBOOT_STEPS
+
+    return FIRSTBOOT_STEPS[FIRSTBOOT_STEPS.index(step) :] if step in FIRSTBOOT_STEPS else [step]
 
 
 def sha256_file(path: Path, ctx: JobContext | None = None) -> str:
@@ -105,21 +111,89 @@ class DeployService:
         self.check_ready()
         project = self.project()
         ledger = self.ledger()
-        ledger.start(project.name)  # 409 when an earlier deploy still has live resources
-        self.state.deploy_runtime.clear()
+        only = self.missing_slots(ledger)
+        if only is None:
+            ledger.start(project.name)  # 409 when an earlier deploy still has live resources
+            self.state.deploy_runtime.clear()
+        else:  # after "실패한 VM만 다시 만들기": the other VMs stay, only the slots without resources are made
+            for slot in only:
+                self.state.deploy_runtime.pop(slot, None)
         self.state.status_cache.clear()
-        return self.state.jobs.submit("deploy", self._run_deploy)
+        return self.state.jobs.submit("deploy", lambda ctx: self._run_deploy(ctx, only))
+
+    def missing_slots(self, ledger: Ledger) -> set[str] | None:
+        """Slots with no live resource at all, when other slots still have some (and no join has started).
+
+        None means "start a fresh deploy" (empty ledger, or nothing missing so ledger.start() refuses with 409).
+        """
+        data = ledger.read()
+        live = ledger.live_resources()
+        if data is None or not live or data.get("cluster_join_started"):
+            return None
+        have = {r.get("slot") for r in live}
+        missing = {s.slot for s in self.project().servers if s.slot not in have}
+        return missing or None
+
+    def retry(self, slot: str) -> Job:
+        """"이어서 하기" for one VM: creation that never started, or the failed first-boot step."""
+        project = self.project()
+        srv = next((s for s in project.servers if s.slot == slot), None)
+        ledger = self.ledger()
+        data = ledger.read()
+        if srv is None or data is None:
+            raise ManagerError(404, "no_vm", f"{slot} VM을 찾을 수 없습니다.", "배포를 먼저 시작하세요.")
+        if data.get("cluster_join_started"):
+            raise ManagerError(
+                409, "cluster_join_started", "클러스터 구성이 시작되어 VM 단위 재시도를 할 수 없습니다.",
+                "11단계에서 실패 단계부터 [이어서 하기]를 쓰세요.",
+            )  # fmt: skip
+        mine = [r for r in ledger.live_resources() if r.get("slot") == slot]
+        vm_made = any(r["kind"] == "vm" and r.get("state") == "created" for r in mine)
+        if not vm_made:
+            if mine:
+                raise ManagerError(
+                    409, "partial_resources", f"{slot}의 만들다 만 자원이 남아 있어 이어서 할 수 없습니다.",
+                    "[실패한 VM만 다시 만들기]로 지우고 다시 만드세요. 지울 목록을 먼저 보여 드립니다.",
+                )  # fmt: skip
+            self.check_ready()
+            self.state.deploy_runtime.pop(slot, None)
+            self.state.status_cache.pop(slot, None)
+            return self.state.jobs.submit("vm_retry", lambda ctx: self._run_deploy(ctx, {slot}))
+        status = self.status(fresh=True)
+        vm = next((v for v in status["vms"] if v["slot"] == slot), None)
+        err = (vm or {}).get("error")
+        step = (err or {}).get("step") or ""
+        if vm is None or vm["stage"] != "failed" or not step:
+            raise ManagerError(409, "nothing_to_retry", f"{slot}에 다시 할 실패 단계가 없습니다.", "이미 완료되었거나 아직 진행 중입니다.")
+        key = self._need_key()
+        steps = _steps_from(step)
+        argv = ["bp-firstboot", "--rerun", ",".join(steps)]  # never --force: irreversible steps need a person (exit code 8)
+
+        def run(ctx: JobContext) -> dict[str, Any]:
+            ctx.log(f"{srv.hostname}({srv.ip})에서 {step} 단계부터 다시 실행: {' '.join(argv)}")
+            conn = self.state.vm_connect(srv.ip, key)
+            try:
+                rc = conn.stream(argv, ctx.log, lambda: False)
+            finally:
+                conn.close()
+            self.state.status_cache.pop(slot, None)
+            if rc != 0:
+                raise failure(rc)
+            return {"exit_code": 0, "from_step": step}
+
+        return self.state.jobs.submit("vm_retry", run)
 
     # ---- the job ---------------------------------------------------------------------------------------
-    def _run_deploy(self, ctx: JobContext) -> dict[str, Any]:
+    def _run_deploy(self, ctx: JobContext, only: set[str] | None = None) -> dict[str, Any]:
         state, project, ledger = self.state, self.project(), self.ledger()
+        servers = [s for s in project.servers if only is None or s.slot in only]
         answer = validation.build_answer(project)
         image_path = Path(project.image.path)  # type: ignore[union-attr]
         sha = sha256_file(image_path, ctx)
         hvs: dict[str, Hypervisor] = {}
         try:
             refs: dict[tuple[str, str], str] = {}  # (hypervisor id, pool) -> image path on that host
-            for s in project.servers:
+            for s in servers:
                 assert s.hypervisor_id
                 hv = hvs.get(s.hypervisor_id) or hvs.setdefault(s.hypervisor_id, state.hypervisor(s.hypervisor_id))
                 pool = str(s.placement.pool or s.placement.datastore)
@@ -129,15 +203,16 @@ class DeployService:
                     refs[(s.hypervisor_id, pool)] = self._ensure_image(ctx, hv, s.hypervisor_id, pool, image_path, sha, ledger)
                 else:  # VMware: the OVA goes with every VM, nothing is left on the host
                     refs[(s.hypervisor_id, pool)] = hv.register_local_image(str(image_path), pool, sha)
-            total = len(project.servers)
+            total = len(servers)
             vm_refs: dict[str, str] = {}
-            for i, s in enumerate(project.servers):
+            for i, s in enumerate(servers):
                 ctx.progress(40 + 60 * i // total, f"{s.hostname}: VM 만들기")
                 hv = hvs[str(s.hypervisor_id)]
                 hv.on_progress = lambda pct, step, i=i: ctx.progress(40 + 60 * (i * 100 + pct) // (total * 100), step)
                 vm_refs[s.slot] = self._create_one(ctx, hv, s, answer, refs, ledger)
             ctx.log(f"VM {total}대를 만들고 전원을 켰습니다. first-boot가 진행됩니다.")
-            self._anti_affinity(ctx, hvs, project, vm_refs, ledger)
+            if only is None:
+                self._anti_affinity(ctx, hvs, project, vm_refs, ledger)
             return {"vms": total}
         finally:
             for hv in hvs.values():
@@ -469,26 +544,3 @@ class DeployService:
         job = self.state.jobs.submit("hc_confirm", run)
         self.ledger().set_cluster_join_started()
         return job
-
-    # ---- cleanup preview (nothing is deleted here) ----------------------------------------------------------------
-    def cleanup_preview(self, mode: str, slot: str | None) -> dict[str, Any]:
-        data = self.ledger().read()
-        if data is None:
-            raise ManagerError(404, "no_ledger", "배포 기록이 없습니다.", "아직 배포하지 않았습니다.")
-        if mode not in ("recreate_vm", "all"):
-            raise ManagerError(400, "bad_mode", "정리 방식이 올바르지 않습니다.", "recreate_vm 또는 all 중에서 고르세요.")
-        if mode == "all" and data.get("cluster_join_started"):
-            raise ManagerError(
-                409, "cluster_join_started", "클러스터 구성이 시작되어 전체 정리를 할 수 없습니다.",
-                "DB 복제가 걸린 상태라 일부만 지우면 더 꼬입니다. 실패 단계부터 [이어서 하기]만 쓰세요.",
-            )  # fmt: skip
-        live = [r for r in data["resources"] if r.get("state") in LIVE]
-        if mode == "recreate_vm":
-            if not slot:
-                raise ManagerError(400, "need_slot", "다시 만들 VM(슬롯)을 지정하세요.", "")
-            live = [r for r in live if r.get("slot") == slot]
-            if not live:
-                raise ManagerError(404, "no_resources", f"{slot}에 지울 자원이 기록에 없습니다.", "")
-        confirm_id = "c-" + secrets.token_hex(8)
-        self.state.cleanup_previews[confirm_id] = live
-        return {"confirm_id": confirm_id, "resources": live}
