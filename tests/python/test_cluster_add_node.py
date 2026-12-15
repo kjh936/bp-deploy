@@ -230,7 +230,9 @@ def test_v27_stops_before_anything_changes(env: Env, tmp_path: Path, roles: list
     assert env.report()["exit_code"] == 2
 
 
-def test_v23_new_node_with_another_fingerprint_than_the_controller_is_fine(env: Env, bench: Bench, tmp_path: Path) -> None:
+def test_v23_new_node_with_another_fingerprint_than_the_controller_is_fine(
+    env: Env, bench: Bench, tmp_path: Path
+) -> None:
     """D-72: the new servers always differ from the stored fingerprint; only the new servers are compared."""
     (tmp_path / "node-etc" / "group_vars" / "all.yml").write_text("bp_site_fingerprint: 99aa77bb\n", encoding="utf-8")
     proc = bench.run()
