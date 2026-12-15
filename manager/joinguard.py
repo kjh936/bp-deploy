@@ -9,6 +9,7 @@ a server that is in refuses with 409 already_joined and the ledger is corrected 
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from .errors import ManagerError
 from .ledger import is_open_add_node
@@ -62,27 +63,62 @@ def guard_slot(state: AppState, slot: str, *, deleting: bool) -> None:
     from .deploy import DeployService
 
     deploy = DeployService(state)
-    project = deploy.project()
-    srv = next((s for s in project.servers if s.slot == slot), None)
     ledger = deploy.ledger()
     mine = [r for r in ledger.live_resources() if r.get("slot") == slot]
-    if srv is None or not mine or not srv.ip or not all(is_open_add_node(r) for r in mine):
+    if not mine or not all(is_open_add_node(r) for r in mine):
         return
     if any(r.get("add_node_abandoned") for r in mine):  # abandoned on the controller: it checked the marker itself
         return
-    if not any(r.get("kind") == "vm" and r.get("state") == "created" and r.get("ref") for r in mine):
+    vms = [r for r in mine if r.get("kind") == "vm" and r.get("state") == "created" and r.get("ref")]
+    if not vms:
         return  # the VM does not exist: nothing to protect
+    # the ledger values, written when the VM was made, are the identity; project.servers can be edited afterwards
+    hostname, ip = str(vms[0].get("hostname") or ""), str(vms[0].get("ip") or "")
+    if not hostname or not ip:
+        raise ManagerError(
+            409, "join_state_unknown", f"{slot}의 호스트 이름이나 IP가 배포 기록에 없어 클러스터에 들어갔는지 확인할 수 없습니다.",
+            "확인 없이는 이 서버를 건드리지 않습니다. 컨트롤러에서 이 서버의 가입 여부를 직접 확인하세요.",
+        )  # fmt: skip
     key = deploy._need_key()  # noqa: SLF001
-    got = joined_state(state, deploy.controller().ip, key, srv.hostname, srv.ip)
+    got = joined_state(state, deploy.controller().ip, key, hostname, ip)
     if got == "joined":
         ledger.mark_add_node_done({slot})
         raise ManagerError(
-            409, "already_joined", f"{srv.hostname}은(는) 이미 클러스터에 들어간 서버입니다.",
+            409, "already_joined", f"{hostname}은(는) 이미 클러스터에 들어간 서버입니다.",
             "이 서버는 지우거나 다시 만들 수 없습니다. 기록을 완료로 고쳤습니다.",
         )  # fmt: skip
     if got == "unknown" and deleting:
         raise ManagerError(
-            409, "join_state_unknown", f"{srv.hostname}에 접속할 수 없어 클러스터에 들어갔는지 확인할 수 없습니다.",
+            409, "join_state_unknown", f"{hostname}에 접속할 수 없어 클러스터에 들어갔는지 확인할 수 없습니다.",
             "VM을 켜고 접속되는지 확인한 뒤 다시 시도하세요. 확인 없이는 지우지 않습니다.",
         )  # fmt: skip
 
+
+
+def open_add_node_slots(state: AppState) -> set[str]:
+    """Slots with unfinished, not abandoned add-node resources, once cluster-join has started (empty before that)."""
+    from .deploy import DeployService
+
+    ledger = DeployService(state).ledger()
+    data = ledger.read()
+    if data is None or not data.get("cluster_join_started"):
+        return set()
+    return {
+        str(r["slot"]) for r in ledger.live_resources()
+        if r.get("slot") and is_open_add_node(r) and not r.get("add_node_abandoned")
+    }
+
+
+def refuse_add_node_edit(state: AppState, new_servers: list[Any]) -> None:
+    """put_topology / put_servers must not drop or change an open add-node slot (409). The caller holds state.lock."""
+    held = open_add_node_slots(state)
+    if not held:
+        return
+    old = {s.slot: s.model_dump() for s in state.require_project().servers if s.slot in held}
+    new = {s.slot: s.model_dump() for s in new_servers if s.slot in held}
+    changed = sorted(sl for sl, v in old.items() if new.get(sl) != v)
+    if changed:
+        raise ManagerError(
+            409, "add_node_slot_locked", f"증설 중인 서버({', '.join(changed)})는 지우거나 바꿀 수 없습니다.",
+            "증설을 끝내거나 [증설 포기]를 한 뒤에 고치세요.",
+        )  # fmt: skip

@@ -99,7 +99,7 @@ class Ledger:
 
     def add(
         self, kind: str, hypervisor_id: str, name: str, ref: str, location: str, slot: str | None, state: str = "creating",
-        added_by: str = "deploy",
+        added_by: str = "deploy", hostname: str | None = None, ip: str | None = None,
     ) -> str:
         if kind not in KINDS or state not in STATES:
             raise ValueError(kind)
@@ -111,7 +111,7 @@ class Ledger:
             data["resources"].append({
                 "id": rid, "kind": kind, "hypervisor_id": hypervisor_id, "name": name, "ref": ref,
                 "location": location, "slot": slot, "created_at": _now(), "state": state, "added_by": added_by,
-            })  # fmt: skip
+            } | ({"hostname": hostname, "ip": ip} if hostname or ip else {}))  # fmt: skip
             self._write(data)
             return rid
 

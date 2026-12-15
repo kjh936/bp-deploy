@@ -276,11 +276,12 @@ class DeployService:
             ids: dict[tuple[str, str], str] = {}
             for planned in hv.planned_resources(spec):  # written BEFORE anything is made
                 ids[(planned.kind, planned.name)] = ledger.add(
-                    planned.kind, hv_id, planned.name, planned.ref, planned.location, s.slot, added_by=added_by
-                )
+                    planned.kind, hv_id, planned.name, planned.ref, planned.location, s.slot, added_by=added_by,
+                    hostname=s.hostname, ip=s.ip,
+                )  # the ledger keeps the name and address the join guard asks about (editable fields are not trusted)
 
             def on_created(res: CreatedResource) -> None:
-                rid = ids.get((res.kind, res.name)) or ledger.add(res.kind, hv_id, res.name, res.ref, res.location, s.slot, added_by=added_by)
+                rid = ids.get((res.kind, res.name)) or ledger.add(res.kind, hv_id, res.name, res.ref, res.location, s.slot, added_by=added_by, hostname=s.hostname, ip=s.ip)
                 extra = {"instance_uuid": res.instance_uuid} if res.instance_uuid else {}
                 ledger.update(rid, state="created", ref=res.ref, location=res.location, **extra)
                 ctx.log(f"{s.hostname}: {res.kind} {res.name} 생성")

@@ -19,7 +19,7 @@ from typing import Any
 from . import catalogs, validation
 from .deploy import DeployService
 from .errors import ManagerError
-from .jobs import ACTIVE, Job, JobContext
+from .jobs import Job, JobContext
 from .joinguard import guard_slot
 from .ledger import is_open_add_node
 from .project import Project, Server
@@ -372,27 +372,26 @@ class AddNodeService:
                 404, "not_abandonable", f"{slot}는 증설이 끝나지 않은 새 서버가 아닙니다.",
                 "증설 도중 멈춘 새 서버만 포기할 수 있습니다. 이미 클러스터에 들어간 서버는 포기할 수 없습니다.",
             )  # fmt: skip
-        if any(j.kind in ("deploy", "vm_retry", "cluster_join", "hc_confirm", "cleanup", "add_node") and j.state in ACTIVE for j in self.state.jobs.list()):
-            raise ManagerError(409, "job_running", "배포나 증설 작업이 진행 중입니다.", "작업이 끝난 뒤 다시 시도하세요.")
-        guard_slot(self.state, slot, deleting=False)  # already joined: 409 already_joined
-        ctl = self.deploy.controller()
-        conn = self.state.vm_connect(ctl.ip, self.deploy._need_key())  # noqa: SLF001
-        try:
-            r = conn.run(["bp-cluster-join", "--abandon-add-node", srv.hostname], timeout=120.0)
-        finally:
-            conn.close()
-        if r.rc != 0:
-            raise ManagerError(
-                409 if r.rc == 2 else 502, "abandon_refused", f"컨트롤러가 {srv.hostname}의 증설 포기를 받아들이지 않았습니다(종료 코드 {r.rc}).",
-                "이미 클러스터에 들어갔거나 증설 대상 목록(pending)에 없는 서버일 수 있습니다. 컨트롤러의 출력을 확인하세요.",
-                {"exit_code": r.rc, "output": (r.out or r.err or "")[-2000:]},
-            )  # fmt: skip
-        with self.state.lock:
-            project.servers = [x for x in project.servers if x.slot != slot]
-            self.state.save_project()
-        self.deploy.ledger().mark_abandoned({slot})
-        self.state.deploy_runtime.pop(slot, None)
-        self.state.status_cache.pop(slot, None)
+        with self.state.jobs.hold("abandon"):  # no add-node/cleanup job may start while the controller call runs
+            guard_slot(self.state, slot, deleting=True)  # already joined; an unreachable VM refuses (fail closed): 409 already_joined
+            ctl = self.deploy.controller()
+            conn = self.state.vm_connect(ctl.ip, self.deploy._need_key())  # noqa: SLF001
+            try:
+                r = conn.run(["bp-cluster-join", "--abandon-add-node", srv.hostname], timeout=120.0)
+            finally:
+                conn.close()
+            if r.rc != 0:
+                raise ManagerError(
+                    409 if r.rc == 2 else 502, "abandon_refused", f"컨트롤러가 {srv.hostname}의 증설 포기를 받아들이지 않았습니다(종료 코드 {r.rc}).",
+                    "이미 클러스터에 들어갔거나 증설 대상 목록(pending)에 없는 서버일 수 있습니다. 컨트롤러의 출력을 확인하세요.",
+                    {"exit_code": r.rc, "output": (r.out or r.err or "")[-2000:]},
+                )  # fmt: skip
+            with self.state.lock:
+                project.servers = [x for x in project.servers if x.slot != slot]
+                self.state.save_project()
+            self.deploy.ledger().mark_abandoned({slot})
+            self.state.deploy_runtime.pop(slot, None)
+            self.state.status_cache.pop(slot, None)
         return {"abandoned": slot, "hostname": srv.hostname}
 
     def _send_inputs(self, ctx: JobContext, slots: set[str]) -> None:
