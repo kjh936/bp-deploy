@@ -209,7 +209,10 @@
 
 | 파일 | 쓰는 곳 | 읽는 곳 | 뜻 |
 | --- | --- | --- | --- |
-| `/etc/bp-deploy/add-node-pending.json` (컨트롤러, 0600) | `bp-cluster-join --add-node`가 inventory를 다시 쓸 때 `{"targets": [..]}` | 같은 명령의 V-27 | 증설이 끝나지 않은 대상. 같은 대상으로 다시 실행하면 허용. 플레이북이 0으로 끝나면 지움 |
-| `/var/lib/bp-deploy/markers/cluster-joined` (모든 노드) | J90 | add-node J00 (`bp_join_add_check`) | 이미 클러스터에 들어간 서버. 이 파일이 있는 서버를 `--add-node` 대상으로 주면 V-27로 멈춤 |
+| `/etc/bp-deploy/add-node-pending.json` (컨트롤러, 0600) | `bp-cluster-join --add-node` | 같은 명령의 V-27, 배포 관리자 | `{"pending": [이름..], "done": [이름..], "updated_at"}`. inventory를 다시 쓰기 **전에** 대상을 `pending`에 합쳐 넣음(덮어쓰지 않음). 플레이북이 0 또는 7로 끝나면 그 대상을 `pending`에서 `done`으로 옮김. `pending`에 있는 대상은 다시 실행 허용. 대상이 모두 `done`이면 아무것도 하지 않고 0(이미 끝남) |
+| `/var/lib/bp-deploy/markers/cluster-joined` (모든 노드) | J90, 그리고 add-node의 마지막 단계(새 노드) | add-node J00 (`bp_join_add_check`), 배포 관리자 | 이미 클러스터에 들어간 서버. 이 파일이 있는 서버를 `--add-node` 대상으로 주면 V-27로 멈춤 |
 
-배포 관리자는 `/api/add-node`에 같은 서버(slot, hostname, ip)를 다시 보내면 중단된 증설을 이어서 합니다. 만들다 만 자원이 있으면 409 `partial_resources`(먼저 "실패한 VM만 다시 만들기"). `bp-cluster-join --add-node`가 0 또는 7로 끝나면 ledger의 그 슬롯 자원에 `add_node_done: true`를 씁니다.
+- **증설 포기**: `bp-cluster-join --abandon-add-node <이름>`은 대상이 `pending`에 있고 대상 서버에 `cluster-joined` 표식이 없을 때만(서버에 닿지 않으면 표식 없음으로 봄), 컨트롤러의 answer.yaml·inventory·group_vars·host_vars에서 그 호스트를 빼고 `pending`에서 지움. 다른 서버는 바꾸지 않음(기존 노드의 `/etc/hosts`·iptables 항목은 다음 add-node 때 정리). 아니면 V-27 오류(2).
+- 배포 관리자는 `/api/add-node`에 같은 서버(slot, hostname, ip)를 다시 보내면 중단된 증설을 이어서 합니다. 만들다 만 자원이 있으면 409 `partial_resources`(먼저 "실패한 VM만 다시 만들기"). `bp-cluster-join --add-node`가 0 또는 7로 끝나면 ledger의 그 슬롯 자원에 `add_node_done: true`를 씁니다. 이어서 하기·재시도·슬롯 정리 전에는 VM의 `cluster-joined` 표식과 컨트롤러 `add-node-pending.json`의 `done`을 확인해, 이미 들어간 서버면 `add_node_done: true`로 고치고 409 `already_joined`로 거절합니다.
+- 배포 관리자의 증설 응답 파일은 컨트롤러의 `/etc/bp-deploy/answer.yaml`을 읽어 `hosts[]`에 새 서버만 덧붙여 만듭니다(직접 다시 만들지 않음).
+- `POST /api/add-node/abandon` `{"slot"}`: 위 증설 포기를 컨트롤러에서 실행하고, 성공하면 그 슬롯을 project.servers에서 빼고 ledger 자원은 "실패한 VM만 다시 만들기"와 같은 확인 절차로 지울 수 있게 둡니다.

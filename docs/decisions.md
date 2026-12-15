@@ -79,3 +79,6 @@
 - D-75 2026-12-15 [3단계 lead, qa MED] V-27 허용 역할은 Python(`validate_add_node`), 배포 관리자, playbook 모두 `base` + catalog `host_assignable_roles` 하나로 통일하고, 증설 대상은 현재 응답 파일에 없는 새 호스트이며 컨트롤러와 같은 클러스터여야 함(V-27).
 - D-76 2026-12-15 [3단계 cluster·input] "기존 서버" 판정: J90이 모든 노드에 `/var/lib/bp-deploy/markers/cluster-joined`를 남기고 add-node J00이 대상에서 이 파일을 찾으면 V-27로 멈춤. Python은 현재 answer.yaml에 이미 있는 대상을 거부하되, 끝나지 않은 증설 대상(`/etc/bp-deploy/add-node-pending.json`)은 다시 실행을 허용. `--add-node`는 사실상 `--answer`가 필요함.
 - D-77 2026-12-15 [3단계 manager] `bp-cluster-join --add-node`가 7(H&C 대기)로 끝나도 증설 완료(`add_node_done`)로 봄. 같은 서버로 `/api/add-node`를 다시 보내면 이어서 하기.
+- D-78 2026-12-15 [3단계 lead, qa2 HIGH] 배포 관리자의 증설 응답 파일은 컨트롤러 answer.yaml에 `hosts[]`만 덧붙여 만듦 — 마법사(OVF 속성) 경로의 answer.yaml에는 `options`, `site.search_domain`처럼 관리자 `build_answer`가 만들지 않는 키가 있어 D-72 차이 검사가 항상 실패했음.
+- D-79 2026-12-15 [3단계 lead, qa2 HIGH] 증설 완료의 지속 기록: add-node가 마지막에 새 노드에 `cluster-joined` 표식을 쓰고, `add-node-pending.json`은 `pending`/`done` 두 목록(합쳐 쓰기, 0·7이면 done). 배포 관리자는 이어서 하기·재시도·정리 전에 표식과 `done`을 확인해 이미 들어간 VM을 지우지 못하게 함. 대상이 모두 done이면 `--add-node`는 0.
+- D-80 2026-12-15 [3단계 lead, qa2 MED] 증설 포기 `bp-cluster-join --abandon-add-node <이름>`과 `POST /api/add-node/abandon` — 끝나지 않은 대상을 컨트롤러 파일에서 뺌(OI-62의 "버리는 동작 없음" 해결).
