@@ -23,3 +23,6 @@ bp_join_preflight_left_s: >-
 # Attempts of the F90 wait for this host: at least one check, at most the full count.
 bp_join_preflight_attempts: >-
   {{ [((bp_join_preflight_left_s | int) / (bp_join_preflight_wait_delay | int)) | int + 1, bp_join_preflight_wait_retries | int] | min }}
+# add-node (D-72): the new servers always have a different site fingerprint than the controller (the hosts list grew), so
+# V-23 compares the new servers among themselves only. The Python tool checks that the rest of the answer file is unchanged.
+bp_join_preflight_new_nodes_only: false

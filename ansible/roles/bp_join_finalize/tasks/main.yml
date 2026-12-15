@@ -47,3 +47,26 @@
       history: "{{ bp_join_finalize_prev.history | default([]) + [bp_join_finalize_history_entry] }}"
     bp_join_finalize_doc: "{{ bp_join_finalize_prev if bp_join_finalize_same | bool else bp_join_finalize_new }}"
   when: not ansible_check_mode
+
+- name: Make the marker directory on every node
+  ansible.builtin.file:
+    path: "{{ bp_join_finalize_joined_marker | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  delegate_to: "{{ item }}"
+  loop: "{{ groups['all'] }}"
+  when: not ansible_check_mode
+
+- name: Mark every node as joined (add-node refuses such servers)
+  ansible.builtin.copy:
+    content: ""
+    dest: "{{ bp_join_finalize_joined_marker }}"
+    force: false
+    owner: root
+    group: root
+    mode: "0644"
+  delegate_to: "{{ item }}"
+  loop: "{{ groups['all'] }}"
+  when: not ansible_check_mode

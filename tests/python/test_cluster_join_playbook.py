@@ -238,6 +238,7 @@ def j70_extra(env: Env) -> dict:
         "bp_join_hc_checklist_var_dir": str(env.var),
         "bp_join_finalize_release_file": str(env.base / "cluster-release.json"),
         "bp_join_finalize_image_release_file": str(env.release),
+        "bp_join_finalize_joined_marker": str(env.base / "markers" / "cluster-joined"),
     }
 
 
@@ -272,6 +273,7 @@ def test_j90_records_the_release_once(env: Env) -> None:
     assert release["recorded_by"] == "cluster-join"
     assert len(release["history"]) == 1
     assert env.state("J90")["status"] == "done"
+    assert (env.base / "markers" / "cluster-joined").exists()  # add-node refuses nodes with this marker
     second = env.run_cluster_join(inv, "--tags", "J90")
     assert second.returncode == 0
     assert env.state("J90")["changed"] == 0  # same release: file untouched

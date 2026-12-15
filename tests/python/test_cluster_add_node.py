@@ -98,6 +98,7 @@ class Bench:
             "bp_join_preflight_wait_delay": 1,
             "bp_join_preflight_chrony_retries": 2,
             "bp_join_preflight_chrony_delay": 1,
+            "bp_join_add_check_joined_marker": str(tmp / "markers" / "cluster-joined"),
             "bp_join_add_check_release_file": str(self.release_file),
             "bp_join_add_check_image_release_file": str(env.release),
             "bp_join_bp_start_sp_servers": self.sp,
@@ -227,6 +228,69 @@ def test_v27_stops_before_anything_changes(env: Env, tmp_path: Path, roles: list
     assert needle in err["message"]
     assert bench.nothing_changed()
     assert env.report()["exit_code"] == 2
+
+
+def test_v23_new_node_with_another_fingerprint_than_the_controller_is_fine(env: Env, bench: Bench, tmp_path: Path) -> None:
+    """D-72: the new servers always differ from the stored fingerprint; only the new servers are compared."""
+    (tmp_path / "node-etc" / "group_vars" / "all.yml").write_text("bp_site_fingerprint: 99aa77bb\n", encoding="utf-8")
+    proc = bench.run()
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert env.state("J00")["status"] == "done"
+
+
+def test_v23_new_nodes_with_different_fingerprints_stop(env: Env, tmp_path: Path) -> None:
+    bench = Bench(env, tmp_path)
+    inv = bench.inventory()
+    # two new servers: n2 is taken as new too, and each reads its own group_vars via a per-node etc dir
+    bench.extra["bp_add_nodes"] = ["n2", "n3"]
+    for n, fp in (("n2", "11111111"), ("n3", "22222222")):
+        d = tmp_path / f"etc-{n}" / "group_vars"
+        d.mkdir(parents=True)
+        (d / "all.yml").write_text(f"bp_site_fingerprint: {fp}\n", encoding="utf-8")
+        inv["all"]["children"]["bp_other"]["hosts"][n]["bp_join_preflight_node_etc_dir"] = str(tmp_path / f"etc-{n}")
+    inv_file = tmp_path / "inventory.yml"
+    inv_file.write_text(yaml.safe_dump(inv), encoding="utf-8")
+    proc = subprocess.run(  # noqa: S603
+        ["ansible-playbook", "-i", str(inv_file), str(PLAYBOOK), "-e", json.dumps(bench.extra)],  # noqa: S607
+        env=env.environ(),
+        cwd=str(env.work),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode != 0
+    err = env.state("J00")["error"]
+    assert err["exit_code"] == 6
+    assert "V-23" in err["message"]
+    assert "11111111" in err["message"]
+    assert "22222222" in err["message"]
+    assert bench.nothing_changed()
+
+
+def test_existing_server_as_target_is_refused_without_restart(env: Env, bench: Bench, tmp_path: Path) -> None:
+    """A server that carries the J90 cluster-joined marker is never an add-node target."""
+    marker = tmp_path / "markers" / "cluster-joined"
+    marker.parent.mkdir(parents=True)
+    marker.write_text("", encoding="utf-8")
+    proc = bench.run(bp_add_nodes=["n3"])
+    assert proc.returncode != 0
+    err = env.state("J00")["error"]
+    assert err["exit_code"] == 2
+    assert "V-27" in err["message"]
+    assert "n3" in err["message"]
+    assert bench.nothing_changed()
+    assert not bench.marker.exists()
+
+
+def test_server_in_a_cluster_field_is_refused(env: Env, bench: Bench) -> None:
+    bench.vars["bp_config_servers"] = ["n1", "n3"]
+    proc = bench.run()
+    assert proc.returncode != 0
+    err = env.state("J00")["error"]
+    assert err["exit_code"] == 2
+    assert "V-27" in err["message"]
+    assert "n3" in err["message"]
+    assert bench.nothing_changed()
 
 
 def test_v32_other_bp_version_stops_before_anything_changes(env: Env, bench: Bench) -> None:

@@ -28,6 +28,8 @@
   any_errors_fatal: true
   vars_files:
     - "{{ bp_join_secrets_file | default('/etc/bp-deploy/ansible-secrets.yml') }}"
+  vars:
+    bp_join_preflight_new_nodes_only: true
   roles:
     - { role: bp_join_preflight, tags: [J00] }
 

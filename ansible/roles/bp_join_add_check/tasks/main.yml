@@ -16,6 +16,27 @@
       왜: 목록이 비었거나, 응답 파일 hosts[]에 없는 이름이거나, 컨트롤러 자신이거나, single 모드입니다.
       다음 할 일: 응답 파일 hosts[]에 새 서버를 추가해 bp-validate를 통과시킨 뒤 'bp-cluster-join --add-node <이름>'을 실행하세요.
 
+- name: Look for the cluster-joined marker of J90 on each named server
+  ansible.builtin.stat:
+    path: "{{ bp_join_add_check_joined_marker }}"
+  register: bp_join_add_check_joined
+  delegate_to: "{{ item }}"
+  loop: "{{ bp_add_nodes }}"
+  ignore_unreachable: true
+  failed_when: false
+
+- name: Stop when a named server is already part of the cluster (V-27)
+  ansible.builtin.fail:
+    msg: |-
+      [E2] 무엇이: V-27 이미 클러스터에 구성된 서버는 증설 대상이 아닙니다: {{ bp_join_add_check_existing | join(', ') }}
+      왜: 이 서버는 cluster-join(J90)을 마쳤습니다. 증설 playbook이 기존 서버의 BP 서비스를 다시 시작하거나 J40을 다시 실행하면 안 됩니다.
+      다음 할 일: --add-node에는 새로 만든 서버의 이름만 주세요. 기존 서버를 고치려면 증설이 아니라 운영 절차를 따르세요.
+  vars:
+    bp_join_add_check_existing: >-
+      {{ bp_join_add_check_joined.results | selectattr('stat', 'defined') | selectattr('stat.exists')
+         | map(attribute='item') | list }}
+  when: bp_join_add_check_existing | length > 0
+
 - name: Stop when a new server has a paired or unsupported role (V-27)
   ansible.builtin.fail:
     msg: |-
@@ -32,6 +53,21 @@
       {%- endfor -%}
       {{ bad }}
   when: bp_join_add_check_bad | length > 0
+
+- name: Stop when a new server appears in a cluster field of the answer file (V-27)
+  ansible.builtin.fail:
+    msg: |-
+      [E2] 무엇이: V-27 증설할 수 없는 역할이 있습니다: {{ bp_join_add_check_in_cluster | join(', ') }}이(가)
+      클러스터 구역(config_servers, web, users_auth, redis)에 들어 있습니다.
+      왜: 클러스터 구역에 있는 서버는 다른 서버의 설정을 바꿔 다시 시작해야 합니다.
+      다음 할 일: 증설 서버는 hosts[]에만 두고 클러스터 구역에는 넣지 마세요. 허용 역할: {{ bp_join_add_check_allowed_roles | join(', ') }}
+  vars:
+    bp_join_add_check_cluster_names: >-
+      {{ (bp_config_servers | default([])) + (bp_web_hosts | default([])) + (bp_users_auth_hosts | default([])) +
+         ([(bp_redis | default({})).master | default(none), (bp_redis | default({})).replica | default(none)] | select | list) +
+         ((bp_redis | default({})).sentinels | default([])) }}
+    bp_join_add_check_in_cluster: "{{ bp_add_nodes | intersect(bp_join_add_check_cluster_names) | sort }}"
+  when: bp_join_add_check_in_cluster | length > 0
 
 - name: Read the release of this cluster (cluster-release.json)
   ansible.builtin.slurp:

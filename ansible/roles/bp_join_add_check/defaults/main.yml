@@ -8,3 +8,5 @@ bp_join_add_check_allowed_roles: "{{ ['base'] + bp_join_add_check_catalog.host_a
 # Where the cluster and the node record their release (docs/contracts/state.md sections 4 and 5).
 bp_join_add_check_release_file: /etc/bp-deploy/cluster-release.json
 bp_join_add_check_image_release_file: /etc/bp-image-release
+# cluster-join J90 writes this file on every node; a server that has it is an existing server, never an add-node target (D-75).
+bp_join_add_check_joined_marker: "{{ bp_join_finalize_joined_marker | default('/var/lib/bp-deploy/markers/cluster-joined') }}"

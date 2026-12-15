@@ -11,6 +11,7 @@
   ansible.builtin.set_fact:
     bp_join_preflight_problems: []
     bp_join_preflight_ready: false
+    bp_join_preflight_node_fp: ""
 
 - name: Wait until the node answers over SSH (it may still be rebooting after first-boot)
   ansible.builtin.wait_for_connection:
@@ -100,8 +101,17 @@
       {{ (bp_join_preflight_site.content | b64decode | from_yaml).bp_site_fingerprint | default('') }}
   when:
     - bp_join_preflight_ready
+    - not (bp_join_preflight_new_nodes_only | bool)
     - bp_join_preflight_site.content is not defined or
       (bp_join_preflight_site.content | b64decode | from_yaml).bp_site_fingerprint | default('') != bp_site_fingerprint
+
+- name: Remember the site fingerprint of the node (add-node compares the new nodes among themselves, D-72)
+  ansible.builtin.set_fact:
+    bp_join_preflight_node_fp: "{{ (bp_join_preflight_site.content | b64decode | from_yaml).bp_site_fingerprint | default('') }}"
+  when:
+    - bp_join_preflight_ready
+    - bp_join_preflight_new_nodes_only | bool
+    - bp_join_preflight_site.content is defined
 
 - name: Wait until chrony reports a synchronised clock on the node
   ansible.builtin.command:
@@ -170,7 +180,14 @@
       SSH 접속이 'host key 변경' 때문에 실패했다면 같은 IP에 VM을 다시 만든 경우입니다(OI-44). 컨트롤러에서
       'ssh-keygen -R <노드 IP>'로 옛 host key를 지운 뒤 다시 실행하세요.
   vars:
+    bp_join_preflight_fps: >-
+      {{ ansible_play_hosts_all | map('extract', hostvars, 'bp_join_preflight_node_fp') | select('defined') | list }}
+    bp_join_preflight_fp_problems: >-
+      {{ [('사이트 지문(V-23)이 새 노드끼리 다릅니다: ' ~ (bp_join_preflight_fps | unique | sort | join(', ')) ~
+           '. 같은 응답 파일과 암호문구로 만든 VM인지 확인하세요.')]
+         if (bp_join_preflight_new_nodes_only | bool) and (bp_join_preflight_fps | unique | length > 1) else [] }}
     bp_join_preflight_all_problems: >-
-      {{ ansible_play_hosts_all | map('extract', hostvars, 'bp_join_preflight_problems') | select('defined') | flatten }}
+      {{ (ansible_play_hosts_all | map('extract', hostvars, 'bp_join_preflight_problems') | select('defined') | flatten)
+         + bp_join_preflight_fp_problems }}
   run_once: true
   when: bp_join_preflight_all_problems | length > 0
