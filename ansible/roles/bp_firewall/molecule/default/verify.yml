@@ -1,0 +1,23 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Read the rules
+      ansible.builtin.slurp:
+        src: /etc/sysconfig/iptables
+      register: bp_firewall_mol_rules
+
+    - name: Check the rules
+      ansible.builtin.assert:
+        that:
+          - (bp_firewall_mol_rules.content | b64decode) is search('-A INPUT -s 10.0.6.0/24 -j ACCEPT')
+          - (bp_firewall_mol_rules.content | b64decode) is search('-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT')
+          - (bp_firewall_mol_rules.content | b64decode) is search('--dport 443 ')
+          - (bp_firewall_mol_rules.content | b64decode) is search('-p udp -m udp --dport 40000:65535 ')
+          - (bp_firewall_mol_rules.content | b64decode) is search('--dport 45170 ')
+          - (bp_firewall_mol_rules.content | b64decode) is not search('--dport 45230 ')
+          - (bp_firewall_mol_rules.content | b64decode) is search('--dport 45025 ')
+          - (bp_firewall_mol_rules.content | b64decode) is search('-p udp -m udp --dport 5080 ')
+          - (bp_firewall_mol_rules.content | b64decode) is search('-s 10.9.9.9 -p udp -m udp --dport 161 ')
+          - (bp_firewall_mol_rules.content | b64decode) is not search('-p 112')

@@ -1,0 +1,21 @@
+# Managed by bp-deploy (F45 mariadb). Edit the answer file, not this file.
+[mysqld]
+server-id = {{ mariadb_server_id }}
+port = {{ bp_mariadb_port }}
+bind-address = 0.0.0.0
+datadir = {{ bp_mariadb_datadir }}
+socket = {{ bp_mariadb_socket }}
+innodb_buffer_pool_size = {{ bp_mariadb_buffer_pool_size }}
+read_only = {{ bp_mariadb_read_only | int }}
+{% if 'config-db' in bp_roles %}
+replicate-ignore-table = sp_config.data_availability
+{% endif %}
+{% for key, value in bp_mariadb_options.items() %}
+{{ key }}{% if value != '' %} = {{ value }}{% endif %}
+
+{% endfor %}
+{% if bp_mariadb_binlog | bool %}
+{% for key, value in bp_mariadb_binlog_options.items() %}
+{{ key }} = {{ value }}
+{% endfor %}
+{% endif %}

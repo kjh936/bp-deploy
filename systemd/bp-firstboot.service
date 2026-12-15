@@ -1,0 +1,14 @@
+[Unit]
+Description=Bright Pattern first-boot configuration (F00-F90)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/bp-deploy/bin/bp-firstboot
+TimeoutStartSec=infinity
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target

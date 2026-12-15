@@ -1,0 +1,82 @@
+---
+# J30 redis-ha: read-only checks. The master reports role:master and the expected replica count; every Sentinel sees the
+# master as plain "master" (no s_down/o_down) and sees the other Sentinels.
+- name: Read INFO replication from the Redis master
+  ansible.builtin.command:
+    argv:
+      - "{{ bp_join_redis_ha_cli }}"
+      - --user
+      - "{{ bp_join_redis_ha_user }}"
+      - -h
+      - 127.0.0.1
+      - -p
+      - "{{ bp_join_redis_ha_port }}"
+      - --raw
+      - INFO
+      - replication
+  environment:
+    REDISCLI_AUTH: "{{ bp_join_redis_ha_password }}"
+  delegate_to: "{{ bp_redis.master }}"
+  register: bp_join_redis_ha_info
+  changed_when: false
+  failed_when: false
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Check the Redis master role and replica count
+  ansible.builtin.assert:
+    that:
+      - bp_join_redis_ha_info.rc == 0
+      - "'role:master' in bp_join_redis_ha_info.stdout_lines | map('trim') | list"
+      - "('connected_slaves:' ~ (1 if bp_redis.replica is string else 0)) in bp_join_redis_ha_info.stdout_lines | map('trim') | list"
+    fail_msg: |-
+      [E4] 무엇이: Redis master {{ bp_redis.master }}의 복제 상태가 기대와 다릅니다.
+      왜: role:master 이고 connected_slaves:{{ 1 if bp_redis.replica is string else 0 }} 여야 합니다
+      (redis-cli 종료 코드 {{ bp_join_redis_ha_info.rc }}).
+      다음 할 일: replica 노드에서 redis 서비스와 'redis-cli INFO replication'을 확인한 뒤 'bp-cluster-join --from J30'을 실행하세요.
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Read SENTINEL master from every Sentinel
+  ansible.builtin.command:
+    argv:
+      - "{{ bp_join_redis_ha_cli }}"
+      - --user
+      - "{{ bp_join_redis_ha_user }}"
+      - -h
+      - 127.0.0.1
+      - -p
+      - "{{ bp_join_redis_ha_sentinel_port }}"
+      - --raw
+      - SENTINEL
+      - master
+      - "{{ bp_redis.master_name }}"
+  environment:
+    REDISCLI_AUTH: "{{ bp_join_redis_ha_password }}"
+  delegate_to: "{{ item }}"
+  loop: "{{ bp_redis.sentinels }}"
+  register: bp_join_redis_ha_sentinel
+  changed_when: false
+  failed_when: false
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Check that every Sentinel sees a healthy master and all other Sentinels
+  ansible.builtin.assert:
+    that:
+      - item.rc == 0
+      - bp_join_redis_ha_fields.flags == 'master'
+      - (bp_join_redis_ha_fields['num-other-sentinels'] | int) + 1 == bp_redis.sentinels | length
+    fail_msg: |-
+      [E4] 무엇이: Sentinel {{ item.item }}이(가) master '{{ bp_redis.master_name }}'을 정상으로 보지 않습니다
+      (flags={{ bp_join_redis_ha_fields.flags | default('?') }},
+      다른 Sentinel 수={{ bp_join_redis_ha_fields['num-other-sentinels'] | default('?') }}).
+      왜: Sentinel이 master에 접속하지 못했거나 다른 Sentinel을 아직 찾지 못했습니다(redis-cli 종료 코드 {{ item.rc }}).
+      다음 할 일: 각 노드에서 redis-sentinel 서비스와 방화벽(26379)을 확인한 뒤 'bp-cluster-join --from J30'을 실행하세요.
+    quiet: true
+  vars:
+    bp_join_redis_ha_fields: "{{ dict(item.stdout_lines[::2] | zip(item.stdout_lines[1::2])) }}"
+  loop: "{{ bp_join_redis_ha_sentinel.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: not ansible_check_mode

@@ -4,7 +4,7 @@
 PY ?= python3
 ROLE ?=
 
-PY_SRC := bpdeploy manager tests tools bin/bp-validate bin/bp-image-build bin/bp-image-seal
+PY_SRC := bpdeploy manager tests tools ansible/callback_plugins bin/bp-validate bin/bp-image-build bin/bp-image-seal bin/bp-firstboot bin/bp-cluster-join bin/bp-status
 YAML_SRC := ansible catalog examples tests/lint
 PY39_DEPS := --with pytest --with pyyaml --with jinja2 --with cryptography
 
@@ -33,6 +33,6 @@ lint-ansible:
 
 molecule:
 	@test -n "$(ROLE)" || (echo "ROLE=<role 이름>을 지정하세요" && exit 1)
-	cd ansible/roles/$(ROLE) && molecule test
+	cd ansible/roles/$(ROLE) && molecule test --all
 
 check: test-python test-py39 lint

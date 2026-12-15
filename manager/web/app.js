@@ -5,7 +5,7 @@ const STEPS = [
   "프로젝트", "하이퍼바이저", "이미지", "토폴로지", "서버별 설정", "공통 네트워크·시간",
   "보안", "선택 기능", "검토", "배포 진행", "클러스터 구성", "H&C 등록",
 ];
-const state = { step: 0, project: null, catalog: null, maxStep: 0 };
+const state = { step: 0, project: null, catalog: null, maxStep: 0, timer: null };
 
 // ---- token and API ----------------------------------------------------------------------
 (function initToken() {
@@ -192,24 +192,104 @@ const screens = [
       r.can_deploy ? "" : h("p", { class: "hint" }, "오류가 없고, 암호문구가 설정되고, 모든 하이퍼바이저 지문이 확인되어야 배포할 수 있습니다."));
   },
   async function deployScreen(root) {
-    const s = await api("GET", "/api/deploy/status");
-    root.append(h("p", {}, s.deploy_id ? "배포 ID: " + s.deploy_id : "아직 시작한 배포가 없습니다."),
-      s.vms.map((v) => h("div", { class: "card" }, `${v.hostname || v.slot}: ${v.stage}`, h("div", { class: "bar" }, h("div", { style: "width:0%" })))),
-      h("p", { class: "hint" }, "VM 생성과 진행 표시는 다음 단계에서 제공됩니다."));
+    const STAGE = { pending: "대기", disk: "디스크 생성", power_on: "전원 켬", firstboot: "first-boot 진행", done: "완료", failed: "실패" };
+    const JOIN = { running: "진행 중", failed: "실패", waiting_operator: "H&C 등록 대기", done: "완료", not_started: "대기" };
+    const BASE = { pending: 0, disk: 15, power_on: 30, firstboot: 30, done: 100, failed: 0 };
+    const warn = h("div"), jobBox = h("div"), table = h("div"), logBox = h("pre", { class: "log" });
+    root.append(warn, jobBox, table, h("h3", {}, "작업 로그"), logBox);
+    guard(async () => {
+      const r = await api("POST", "/api/validate");  // V-31 etc. stay visible while deploying
+      const w = r.findings.filter((f) => f.level === "WARN" && (f.id === "V-31" || f.id.startsWith("ENV")));
+      if (w.length) warn.append(h("h3", {}, "배치 경고"), findingsTable(w));
+    });
+    let jobId = null, offset = 0;
+    async function poll() {
+      const s = await api("GET", "/api/deploy/status");
+      const jobs = await api("GET", "/api/jobs?project=current");
+      const job = jobs.filter((j) => j.kind === "deploy").pop();
+      if (job) {
+        if (job.id !== jobId) { jobId = job.id; offset = 0; logBox.textContent = ""; }
+        jobBox.replaceChildren(h("p", {}, `배포 작업: ${job.state} ${job.progress}% ${job.step || ""}`),
+          job.error ? h("p", { class: "msg-error" }, `${job.error.message} → ${job.error.hint}`) : "");
+        const lg = await api("GET", `/api/jobs/${job.id}/log?offset=${offset}`);
+        offset = lg.offset;
+        if (lg.lines.length) { logBox.textContent += lg.lines.join("\n") + "\n"; logBox.scrollTop = logBox.scrollHeight; }
+      }
+      table.replaceChildren(h("p", {}, s.deploy_id ? "배포 ID: " + s.deploy_id : "아직 시작한 배포가 없습니다."),
+        s.vms.map((v) => {
+          const steps = v.firstboot ? Object.values(v.firstboot.steps || {}) : [];
+          const pct = v.stage === "firstboot" && steps.length ? 30 + Math.round(65 * steps.filter((x) => x === "done" || x === "skipped").length / steps.length) : BASE[v.stage];
+          return h("div", { class: "card" },
+            h("strong", {}, `${v.hostname || v.slot} (${v.slot})`), ` : ${STAGE[v.stage] || v.stage}`,
+            v.join ? "" : (v.firstboot && v.firstboot.current_step ? ` - 단계 ${v.firstboot.current_step}` : ""),
+            v.join ? ` - 클러스터 구성 ${JOIN[v.join.state] || v.join.state} ${v.join.step || ""}` : "",
+            v.join && v.join.state === "failed" ? h("p", { class: "msg-error" }, `${v.join.message || "클러스터 구성 단계가 실패했습니다."} ${v.join.hint || ""}`) : "",
+            h("div", { class: "bar" }, h("div", { style: `width:${pct}%` })),
+            v.error ? h("p", { class: "msg-error" }, `${v.error.step ? v.error.step + ": " : ""}${v.error.message} → ${v.error.hint}`) : "");
+        }));
+    }
+    const tick = () => guard(poll);
+    await poll().catch((e) => say(e.message, "error", e.hint));
+    state.timer = setInterval(tick, 2000);  // plain polling every 2 s, no websocket
+    root.append(h("button", { class: "secondary", onclick: () => guard(async () => {
+      const r = await api("POST", "/api/deploy/cleanup/preview", { mode: "all" });
+      say("정리 대상 " + r.resources.length + "건: " + r.resources.map((x) => `${x.kind} ${x.name}`).join(", ") + " (삭제 기능은 다음 단계에서 제공됩니다.)", "ok");
+    }) }, "정리 대상 보기"));
   },
   async function clusterScreen(root) {
-    root.append(h("p", {}, "모든 VM이 완료되면 컨트롤러에서 bp-cluster-join을 실행합니다."), h("p", { class: "hint" }, "다음 단계에서 제공됩니다."));
+    const logBox = h("pre", { class: "log" }), info = h("p");
+    const s = await api("GET", "/api/deploy/status");
+    const ready = s.vms.length > 0 && s.vms.every((v) => v.stage === "done");
+    root.append(h("p", {}, ready ? "모든 VM이 완료되었습니다. 컨트롤러에서 bp-cluster-join을 실행합니다." : "모든 VM이 완료되어야 실행할 수 있습니다."),
+      h("button", { class: "primary", disabled: !ready, onclick: () => guard(async () => {
+        const r = await api("POST", "/api/cluster-join", {});
+        watch(r.job_id, info, logBox);
+      }) }, "클러스터 구성 시작"), info, logBox);
+    const jobs = await api("GET", "/api/jobs?project=current");
+    const last = jobs.filter((j) => j.kind === "cluster_join").pop();
+    if (last) watch(last.id, info, logBox);
   },
   async function hcScreen(root) {
-    root.append(h("p", {}, "Service Provider에서 호스트와 컴포넌트를 등록한 뒤 [등록 완료]를 누릅니다."), h("p", { class: "hint" }, "다음 단계에서 제공됩니다."));
+    const logBox = h("pre", { class: "log" }), info = h("p");
+    root.append(h("p", {}, "Service Provider에서 호스트와 컴포넌트를 등록한 뒤 [등록 완료]를 누릅니다. J80, J90을 마저 실행합니다."),
+      h("p", { class: "hint" }, "등록 체크리스트 표시는 다음 단계에서 제공됩니다. 컨트롤러 VM의 J70 출력을 참고하세요."),
+      h("button", { class: "primary", onclick: () => guard(async () => {
+        const r = await api("POST", "/api/hc-confirm");
+        watch(r.job_id, info, logBox);
+      }) }, "등록 완료"), info, logBox);
+    const jobs = await api("GET", "/api/jobs?project=current");
+    const last = jobs.filter((j) => j.kind === "hc_confirm").pop();
+    if (last) watch(last.id, info, logBox);
   },
 ];
+
+// Follow one job every 2 s: state line and log (waiting_operator is shown as "사람의 확인 필요", not as an error).
+const JOB_STATE = { queued: "대기", running: "실행 중", succeeded: "완료", failed: "실패", waiting_operator: "사람의 확인 필요 (12단계에서 H&C 등록 후 [등록 완료])", cancelled: "취소됨" };
+function watch(jobId, info, logBox) {
+  clearInterval(state.timer);
+  let offset = 0;
+  logBox.textContent = "";
+  const tick = async () => {
+    try {
+      const job = await api("GET", `/api/jobs/${jobId}`);
+      info.textContent = `${JOB_STATE[job.state] || job.state} ${job.progress}%`;
+      if (job.error) info.textContent += ` - ${job.error.message} → ${job.error.hint}`;
+      const lg = await api("GET", `/api/jobs/${jobId}/log?offset=${offset}`);
+      offset = lg.offset;
+      if (lg.lines.length) { logBox.textContent += lg.lines.join("\n") + "\n"; logBox.scrollTop = logBox.scrollHeight; }
+      if (lg.eof) clearInterval(state.timer);
+    } catch (e) { say(e.message, "error", e.hint); clearInterval(state.timer); }
+  };
+  tick();
+  state.timer = setInterval(tick, 2000);
+}
 
 // ---- shell ----------------------------------------------------------------------------------
 function setProject(p) { state.project = p; document.getElementById("project-name").textContent = p ? p.name : ""; }
 function go(i) { state.step = i; render(); }
 
 async function render() {
+  clearInterval(state.timer);
   const nav = document.getElementById("steps");
   nav.replaceChildren(...STEPS.map((t, i) => h("button", { class: i === state.step ? "current" : "", disabled: i > 0 && !state.project, onclick: () => go(i) }, `${i + 1}. ${t}`)));
   const root = document.getElementById("screen");

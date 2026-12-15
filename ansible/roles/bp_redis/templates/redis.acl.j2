@@ -1,0 +1,4 @@
+# Managed by bp-deploy (F55 redis). Created once; change accounts with ACL SETUSER + ACL SAVE.
+user default off
+user {{ bp_secrets.redis.username }} on >{{ bp_secrets.redis.password }} {{ bp_redis_user_rules }}
+user {{ bp_secrets.redis.admin_username }} on >{{ bp_secrets.redis.admin_password }} {{ bp_redis_admin_rules }}

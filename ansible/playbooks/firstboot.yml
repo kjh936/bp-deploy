@@ -1,0 +1,44 @@
+---
+# First boot of one VM (F10 to F90). Run with -c local by bin/bp-firstboot; the tag of each role is its step ID.
+# `when` is the "대상" column of the F table in docs/design.md ("first-boot 단계").
+# hosts: bp_self instead of localhost so that host_vars and group membership apply (docs/decisions.md D-03).
+- name: First boot of this VM
+  hosts: bp_self
+  connection: local
+  gather_facts: true
+  vars_files:
+    # computed by Python F05, mode 0600. bp_secrets_file lets a test bench use another path.
+    - "{{ bp_secrets_file | default('/etc/bp-deploy/ansible-secrets.yml') }}"
+  roles:
+    - {role: bp_identity, tags: [F10]}      # hostname, /etc/hosts, deploy_ssh key
+    - {role: bp_network, tags: [F15]}       # nmcli static IP
+    - {role: bp_time, tags: [F20]}          # timezone, chrony
+    - {role: bp_tuning, tags: [F25]}        # sysctl, limits
+    - {role: bp_firewall, tags: [F30]}      # iptables rules
+    - role: bp_storage                      # data disk mount
+      tags: [F35]
+      when: "bp_roles | intersect(['rtp', 'screen', 'config-db', 'reporting-db', 'mongo']) | length > 0"
+    - {role: bp_config, tags: [F40]}        # Configuration.cfg, cfgserver.cfg, webservers.cfg, server.pem
+    - role: bp_mariadb
+      tags: [F45]
+      when: "'config-db' in bp_roles or 'reporting-db' in bp_roles"
+    - role: bp_mongo
+      tags: [F50]
+      when: "'mongo' in bp_roles"
+    - role: bp_redis
+      tags: [F55]
+      when: "'redis' in bp_roles or 'sentinel' in bp_roles"
+    - role: bp_users_auth
+      tags: [F60]
+      when: "'users-auth' in bp_roles"
+    - role: bp_web
+      tags: [F65]
+      when: "'web' in bp_roles or 'vrrp' in bp_roles"
+    - role: bp_elastic
+      tags: [F70]
+      when: "'elastic' in bp_roles"
+    - {role: bp_autostart, tags: [F75]}     # BP service autostart by role
+    - role: bp_dbcreate
+      tags: [F80]
+      when: bp_run_dbcreate | bool
+    - {role: bp_finalize, tags: [F90]}      # unit switches, old banner removal, reboot

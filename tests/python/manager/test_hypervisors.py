@@ -76,7 +76,7 @@ def test_unreachable(client, project, farm):
     assert e["code"] == "hypervisor_unreachable" and "10.0.0.5:22" in e["message"] and e["hint"]
 
 
-def test_real_hypervisors_not_yet_available(tmp_path):
+def test_vmware_hypervisors_not_yet_available(tmp_path):
     from fastapi.testclient import TestClient
 
     from manager.app import create_app
@@ -87,8 +87,8 @@ def test_real_hypervisors_not_yet_available(tmp_path):
         create_app(TOKEN, PORT, tmp_path / "l"), base_url=f"http://127.0.0.1:{PORT}", headers={"X-BP-Token": TOKEN}
     )
     c.post("/api/projects", json={"name": "p", "folder": str(tmp_path / "p")})
-    c.post("/api/hypervisors", json=KVM)
-    assert c.post("/api/hypervisors/kvm-01/test").status_code == 501
+    c.post("/api/hypervisors", json={**KVM, "kind": "vcenter", "port": 443})
+    assert c.post("/api/hypervisors/vcenter-01/test").status_code == 501
 
 
 def test_delete_and_in_use(client, project):

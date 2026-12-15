@@ -1,0 +1,148 @@
+---
+# J20 mongo-rs: members[0] rs.initiate() -> add the other members -> setDefaultRWConcern -> addArb (MongoDB 5.0+
+# refuses to add an arbiter before the default write concern is set). With mongo.auth_enabled the root and
+# clusterMonitor users are created afterwards through the localhost exception. Every module runs on members[0].
+- name: Build the MongoDB replica set
+  delegate_to: "{{ bp_mongo.members[0] }}"
+  vars:
+    bp_join_mongo_rs_first: "{{ bp_mongo.members[0] }}"
+  block:
+    - name: Read the replica set status (does it already match?)
+      community.mongodb.mongodb_status:
+        login_host: "{{ bp_join_mongo_rs_login_host }}"
+        login_port: "{{ bp_join_mongo_rs_port }}"
+        login_user: "{{ bp_join_mongo_rs_admin_user if bp_join_mongo_rs_auth else omit }}"
+        login_password: "{{ bp_secrets.mongo.password if bp_join_mongo_rs_auth else omit }}"
+        replica_set: "{{ bp_mongo.replset }}"
+        poll: 1
+      register: bp_join_mongo_rs_current
+      changed_when: false
+      ignore_errors: true
+      no_log: true
+
+    - name: Remember whether the replica set is already complete
+      ansible.builtin.set_fact:
+        bp_join_mongo_rs_complete: >-
+          {{ bp_join_mongo_rs_current is not failed and
+             (bp_join_mongo_rs_current.replicaset | default({}) | length) == (bp_join_mongo_rs_expected | int) }}
+
+    - name: Create the replica set step by step
+      when:
+        - not bp_join_mongo_rs_complete
+        - not ansible_check_mode
+      block:
+        - name: Initiate the replica set with the first member
+          community.mongodb.mongodb_replicaset:
+            login_host: "{{ bp_join_mongo_rs_login_host }}"
+            login_port: "{{ bp_join_mongo_rs_port }}"
+            replica_set: "{{ bp_mongo.replset }}"
+            members: ["{{ bp_join_mongo_rs_members[0] }}"]
+
+        - name: Add the other data members one at a time
+          community.mongodb.mongodb_replicaset:
+            login_host: "{{ bp_join_mongo_rs_login_host }}"
+            login_port: "{{ bp_join_mongo_rs_port }}"
+            replica_set: "{{ bp_mongo.replset }}"
+            members: "{{ bp_join_mongo_rs_members[: item + 1] }}"
+            reconfigure: true
+          loop: "{{ range(1, bp_join_mongo_rs_members | length) | list }}"
+
+        - name: Set the default write concern before the arbiter joins
+          ansible.builtin.command:
+            argv:
+              - "{{ bp_join_mongo_rs_mongosh }}"
+              - --quiet
+              - --host
+              - "{{ bp_join_mongo_rs_login_host }}"
+              - --port
+              - "{{ bp_join_mongo_rs_port }}"
+              - --eval
+              - "db.adminCommand({setDefaultRWConcern: 1, defaultWriteConcern: {w: 1}})"
+          changed_when: true
+          when: bp_mongo.arbiter is string
+
+        - name: Add the arbiter
+          community.mongodb.mongodb_replicaset:
+            login_host: "{{ bp_join_mongo_rs_login_host }}"
+            login_port: "{{ bp_join_mongo_rs_port }}"
+            replica_set: "{{ bp_mongo.replset }}"
+            members: >-
+              {{ (bp_join_mongo_rs_members | map('community.general.dict_kv', 'host') | list) +
+                 [{'host': bp_join_mongo_rs_arbiter, 'arbiterOnly': true}] }}
+            reconfigure: true
+          when: bp_mongo.arbiter is string
+
+    - name: Wait until the replica set converges (PRIMARY, SECONDARY, ARBITER)
+      community.mongodb.mongodb_status:
+        login_host: "{{ bp_join_mongo_rs_login_host }}"
+        login_port: "{{ bp_join_mongo_rs_port }}"
+        login_user: "{{ bp_join_mongo_rs_admin_user if (bp_join_mongo_rs_auth and bp_join_mongo_rs_complete) else omit }}"
+        login_password: "{{ bp_secrets.mongo.password if (bp_join_mongo_rs_auth and bp_join_mongo_rs_complete) else omit }}"
+        replica_set: "{{ bp_mongo.replset }}"
+        poll: "{{ bp_join_mongo_rs_status_poll }}"
+        interval: "{{ bp_join_mongo_rs_status_interval }}"
+      no_log: true
+      when: not ansible_check_mode
+
+    - name: Users with MongoDB authentication
+      when:
+        - bp_join_mongo_rs_auth
+        - not ansible_check_mode
+      block:
+        - name: Create the root user through the localhost exception (first run only)
+          community.mongodb.mongodb_user:
+            login_host: "{{ bp_join_mongo_rs_login_host }}"
+            login_port: "{{ bp_join_mongo_rs_port }}"
+            database: admin
+            name: "{{ bp_join_mongo_rs_admin_user }}"
+            password: "{{ bp_secrets.mongo.password }}"
+            roles: "{{ bp_join_mongo_rs_admin_roles }}"
+            update_password: on_create
+            state: present
+          register: bp_join_mongo_rs_root_first
+          ignore_errors: true
+          no_log: true
+
+        - name: Make sure the root user exists (login with it when it was created before)
+          community.mongodb.mongodb_user:
+            login_host: "{{ bp_join_mongo_rs_login_host }}"
+            login_port: "{{ bp_join_mongo_rs_port }}"
+            login_user: "{{ bp_join_mongo_rs_admin_user }}"
+            login_password: "{{ bp_secrets.mongo.password }}"
+            database: admin
+            name: "{{ bp_join_mongo_rs_admin_user }}"
+            password: "{{ bp_secrets.mongo.password }}"
+            roles: "{{ bp_join_mongo_rs_admin_roles }}"
+            update_password: on_create
+            state: present
+          no_log: true
+          when: bp_join_mongo_rs_root_first is failed
+
+        - name: Create the cluster monitor user
+          community.mongodb.mongodb_user:
+            login_host: "{{ bp_join_mongo_rs_login_host }}"
+            login_port: "{{ bp_join_mongo_rs_port }}"
+            login_user: "{{ bp_join_mongo_rs_admin_user }}"
+            login_password: "{{ bp_secrets.mongo.password }}"
+            database: admin
+            name: "{{ bp_join_mongo_rs_monitor_user }}"
+            password: "{{ bp_secrets.mongo.password }}"
+            roles: "{{ bp_join_mongo_rs_monitor_roles }}"
+            update_password: on_create
+            state: present
+          no_log: true
+
+        - name: Create the application user from the secrets (cfgserver.cfg login)
+          community.mongodb.mongodb_user:
+            login_host: "{{ bp_join_mongo_rs_login_host }}"
+            login_port: "{{ bp_join_mongo_rs_port }}"
+            login_user: "{{ bp_join_mongo_rs_admin_user }}"
+            login_password: "{{ bp_secrets.mongo.password }}"
+            database: admin
+            name: "{{ bp_secrets.mongo.user }}"
+            password: "{{ bp_secrets.mongo.password }}"
+            roles: "{{ bp_join_mongo_rs_admin_roles }}"
+            update_password: on_create
+            state: present
+          no_log: true
+          when: bp_secrets.mongo.user not in [bp_join_mongo_rs_admin_user, bp_join_mongo_rs_monitor_user]

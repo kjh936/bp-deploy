@@ -1,0 +1,76 @@
+---
+# Shared molecule prepare: system users, directories, and fake daemons for the roles under test.
+# Set bp_mol_fake_services = [{name: mariadb, port: 3306}, ...] to get units that listen on a port
+# (omit the port for a unit that only sleeps).
+- name: Prepare the shared test container
+  hosts: all
+  gather_facts: false
+  vars:
+    bp_mol_fake_services: []
+  tasks:
+    - name: Create BP and service system users
+      ansible.builtin.user:
+        name: "{{ item }}"
+        system: true
+        create_home: false
+        shell: /sbin/nologin
+      loop: [spuser, mysql, mongod, redis]
+
+    - name: Create BP directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - /etc/servicepattern
+        - /usr/lib/servicepattern/conf
+        - /etc/redis
+        - /etc/sysctl.d
+        - /etc/security/limits.d
+        - /usr/lib/servicepattern/audio
+        - /usr/lib/servicepattern/screens
+        - /etc/nginx/conf.d
+        - /etc/keepalived
+        - /etc/my.cnf.d
+        - /etc/elasticsearch
+        - /var/lib/bp-deploy
+        - /var/log/bp-deploy
+
+    - name: Install the fake timedatectl (the real one can move the host clock, qa M1)
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../shared/files/fake-timedatectl.sh"
+        dest: /usr/local/bin/timedatectl
+        mode: "0755"
+
+    - name: Give the container an /etc/localtime link like a real VM
+      ansible.builtin.file:
+        src: /usr/share/zoneinfo/UTC
+        dest: /etc/localtime
+        state: link
+        force: true
+
+    - name: Install the fake listener
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../shared/files/bp-fake-listener.py"
+        dest: /usr/local/bin/bp-fake-listener
+        mode: "0755"
+
+    - name: Create fake service units
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}.service"
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Molecule fake {{ item.name }}
+          [Service]
+          ExecStart={{ ('/usr/bin/python3 /usr/local/bin/bp-fake-listener ' ~ item.port)
+                       if item.port | default(0) else '/usr/bin/sleep infinity' }}
+          [Install]
+          WantedBy=multi-user.target
+      loop: "{{ bp_mol_fake_services }}"
+      register: bp_identity_mol_units
+
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: bp_identity_mol_units.changed  # noqa: no-handler

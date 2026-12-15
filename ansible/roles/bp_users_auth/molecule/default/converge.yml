@@ -1,0 +1,18 @@
+---
+- name: Converge with the key pair in the secrets
+  hosts: all
+  gather_facts: false
+  roles:
+    - role: bp_users_auth
+      vars:
+        bp_secrets:  # noqa: var-naming[no-role-prefix]
+          users_auth:
+            enc_key: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+            private_key_pem: |
+              -----BEGIN PRIVATE KEY-----
+              ZmFrZS1wcml2YXRl
+              -----END PRIVATE KEY-----
+            public_key_pem: |
+              -----BEGIN PUBLIC KEY-----
+              ZmFrZS1wdWJsaWM=
+              -----END PUBLIC KEY-----

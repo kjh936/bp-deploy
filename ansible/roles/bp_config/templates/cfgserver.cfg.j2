@@ -1,0 +1,36 @@
+# Managed by bp-deploy (F40 bp-config). Contains DB passwords: BP requires them in plain text.
+{% set k = bp_config_keys %}
+{% set rw = bp_secrets.mariadb.readerwriter_password %}
+{% set sp = bp_secrets.mariadb.super_password %}
+{# Config DB: 1st = master, 2nd = slave (single mode has no 2nd) #}
+{{ k.jdbc_url }}.1=jdbc:mysql://{{ bp_config_db.master }}:{{ bp_config_db_port }}/{{ bp_config_db_names.config }}
+{{ k.jdbc_user }}.1=readerwriter
+{{ k.jdbc_password }}.1={{ rw }}
+{{ k.jdbc_super_user }}.1=super
+{{ k.jdbc_super_password }}.1={{ sp }}
+{% if bp_config_db.slave %}
+{{ k.jdbc_url }}.2=jdbc:mysql://{{ bp_config_db.slave }}:{{ bp_config_db_port }}/{{ bp_config_db_names.config }}
+{{ k.jdbc_user }}.2=readerwriter
+{{ k.jdbc_password }}.2={{ rw }}
+{{ k.jdbc_super_user }}.2=super
+{{ k.jdbc_super_password }}.2={{ sp }}
+{% endif %}
+{# Reporting DB: absent means the Config DB is used #}
+{% if bp_reporting_db %}
+{{ k.reporting_url }}.1=jdbc:mysql://{{ bp_reporting_db.master }}:{{ bp_config_db_port }}/{{ bp_config_db_names.reporting }}
+{% if bp_reporting_db.slave %}
+{{ k.reporting_url }}.2=jdbc:mysql://{{ bp_reporting_db.slave }}:{{ bp_config_db_port }}/{{ bp_config_db_names.reporting }}
+{% endif %}
+{% endif %}
+{{ k.mongodb_hosts }}={{ (bp_mongo.members + ([bp_mongo.arbiter] if bp_mongo.arbiter else [])) | map('regex_replace', '$', ':' ~ bp_config_mongo_port) | join(',') }}
+{{ k.mongodb_replset }}={{ bp_mongo.replset }}
+{% if bp_secrets.mongo.auth_enabled %}
+{{ k.mongodb_user }}={{ bp_secrets.mongo.user }}
+{{ k.mongodb_password }}={{ bp_secrets.mongo.password }}
+{% endif %}
+{{ k.redis_master_name }}={{ bp_redis.master_name }}
+{{ k.redis_sentinels }}={{ bp_redis.sentinels | map('regex_replace', '$', ':' ~ bp_config_sentinel_port) | join(',') }}
+{{ k.redis_user }}={{ bp_secrets.redis.username }}
+{{ k.redis_password }}={{ bp_secrets.redis.password }}
+{{ k.redis_admin_user }}={{ bp_secrets.redis.admin_username }}
+{{ k.redis_admin_password }}={{ bp_secrets.redis.admin_password }}

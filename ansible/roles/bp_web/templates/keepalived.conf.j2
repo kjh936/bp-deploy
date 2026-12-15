@@ -1,0 +1,15 @@
+# Managed by bp-deploy (F65 web). Edit the answer file, not this file.
+vrrp_instance BP_VIP {
+    state BACKUP
+    interface {{ bp_web_interface }}
+    virtual_router_id {{ bp_vip.virtual_router_id }}
+    priority {{ vrrp_priority }}
+    advert_int {{ bp_web_keepalived_advert_int }}
+    authentication {
+        auth_type PASS
+        auth_pass {{ bp_secrets.keepalived.auth_pass }}
+    }
+    virtual_ipaddress {
+        {{ bp_vip.address }}/{{ bp_prefix }}
+    }
+}

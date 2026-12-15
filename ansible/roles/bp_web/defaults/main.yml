@@ -1,3 +1,24 @@
 ---
-# F65 bp_web defaults. Put [추정] values here so they can change without code edits.
-{}
+# F65 bp_web defaults. Source: design F65, "템플릿 → 대상 파일" (nginx upstream 7080/7082/7084, users-auth 45390).
+bp_web_catalog_file: "{{ (bp_catalog_dir | default('/opt/bp-deploy/catalog')) ~ '/roles.yaml' }}"
+bp_web_catalog: "{{ lookup('ansible.builtin.file', bp_web_catalog_file) | from_yaml }}"
+bp_web_conf_dir: /etc/nginx/conf.d
+bp_web_nginx_conf: "{{ bp_web_catalog.roles.web.configs[0] }}"
+bp_web_nginx_ports: "{{ bp_web_catalog.roles.web.nginx_upstream_ports }}"
+# Public listen ports: the tcp ports of firewall.by_role.web in the catalog (lowest = HTTP redirect, highest = HTTPS).
+bp_web_public_ports: >-
+  {{ bp_web_catalog.firewall.by_role.web | selectattr('proto', 'equalto', 'tcp')
+     | map(attribute='port') | map('int') | sort | list }}
+bp_web_http_port: "{{ bp_web_public_ports | first }}"
+bp_web_https_port: "{{ bp_web_public_ports | last }}"
+bp_web_users_auth_port: "{{ bp_web_catalog.roles['users-auth'].port }}"
+bp_web_keepalived_conf: "{{ bp_web_catalog.roles.vrrp.configs[0] }}"
+bp_web_pem: /etc/servicepattern/server.pem
+# [추정] Which BP web server listens on which upstream port (the design gives the ports and /agentdesktop only).
+bp_web_upstreams:
+  - {name: bp_portal, port_index: 0, location: /}
+  - {name: bp_agentdesktop, port_index: 1, location: /agentdesktop}
+  - {name: bp_clientweb, port_index: 2, location: /clientweb}
+bp_web_interface: "{{ bp_interface if bp_interface != 'auto' else (ansible_facts.default_ipv4.interface | default('eth0')) }}"
+bp_web_nginx_test: nginx -t
+bp_web_keepalived_advert_int: 1

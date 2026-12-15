@@ -54,6 +54,7 @@ class SeedData:
     node: dict = field(default_factory=dict)
     answer: dict | None = None
     secrets: dict | None = field(default=None, repr=False)
+    passphrase: str | None = field(default=None, repr=False)
 
 
 @dataclass
@@ -73,6 +74,9 @@ class Collected:
 
 
 # ----- seed ISO (NoCloud) -----
+
+# Must equal manager/seediso.py PASSPHRASE_FILE (D-43).
+SEED_PASSPHRASE_FILE = "site-passphrase"
 
 
 def _read_yaml_file(path: Path, what: str) -> Any:
@@ -115,6 +119,17 @@ def read_seed_dir(path: Path | str) -> SeedData:
     if secrets.is_file():
         doc = _read_yaml_file(secrets, "secrets.input.yaml")
         data.secrets = doc if isinstance(doc, dict) else None
+    pass_file = base / SEED_PASSPHRASE_FILE
+    if pass_file.is_file():
+        try:
+            text = pass_file.read_text(encoding="utf-8").rstrip("\r\n")
+        except (OSError, UnicodeDecodeError):
+            raise BpError(
+                EXIT_NO_INPUT,
+                f"seed ISO의 {SEED_PASSPHRASE_FILE} 파일을 읽지 못했습니다.",
+                "seed ISO를 다시 만들어 연결하세요.",
+            ) from None
+        data.passphrase = text or None
     return data
 
 
@@ -255,6 +270,18 @@ def collect_inputs(
             answer, answer_src = ovf.answer, origin
         secrets = seed.secrets if seed is not None else None
         passphrase = ovf.passphrase if ovf is not None else None
+        passphrase_confirm = ovf.passphrase_confirm if ovf is not None else None
+        seed_pass = seed.passphrase if seed is not None else None
+        if seed_pass:
+            if passphrase and passphrase != seed_pass:
+                raise BpError(
+                    EXIT_NO_INPUT,
+                    f"seed ISO의 {SEED_PASSPHRASE_FILE}와 OVF 속성 bp.site_passphrase의 암호문구가 서로 다릅니다.",
+                    "한쪽만 입력하거나 두 값을 같게 맞춘 뒤 'bp-firstboot'를 다시 실행하세요.",
+                    step="F00",
+                )
+            passphrase = seed_pass
+            passphrase_confirm = seed_pass  # the manager already confirmed it (V-24)
         missing = []
         if not node.get("node_name"):
             missing.append("노드 식별값(node_name)")
@@ -274,7 +301,7 @@ def collect_inputs(
                 answer=answer,
                 secrets_input=secrets,
                 passphrase=passphrase,
-                passphrase_confirm=ovf.passphrase_confirm if ovf is not None else None,
+                passphrase_confirm=passphrase_confirm,
                 wizard=bool(ovf is not None and ovf.wizard and answer_src != "seed"),
                 ovf_node=dict(ovf.node) if ovf is not None else {},
                 input_findings=list(ovf.findings) if ovf is not None and answer_src != "seed" else [],

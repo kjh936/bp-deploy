@@ -1,0 +1,8 @@
+---
+- name: Converge
+  hosts: all
+  gather_facts: true
+  vars:
+    bp_identity_unsafe_writes: true
+  roles:
+    - role: bp_identity

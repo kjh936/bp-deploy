@@ -1,0 +1,9 @@
+---
+# J50 bp-start, part 2 (runs on the remaining hosts; RTP hosts two at a time through `serial` in the playbook).
+- name: Restart all BP services on the host with sp_servers.sh
+  ansible.builtin.command:
+    argv:
+      - "{{ bp_join_bp_start_sp_servers }}"
+      - restart
+  changed_when: true
+  when: not ansible_check_mode

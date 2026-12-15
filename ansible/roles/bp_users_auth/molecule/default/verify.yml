@@ -1,0 +1,25 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Look at the files
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /usr/lib/servicepattern/conf/auth-private.pem
+        - /usr/lib/servicepattern/conf/auth-public.pem
+      register: bp_users_auth_mol_keys
+
+    - name: Read users-auth.cfg
+      ansible.builtin.slurp:
+        src: /usr/lib/servicepattern/conf/users-auth.cfg
+      register: bp_users_auth_mol_cfg
+
+    - name: Check
+      ansible.builtin.assert:
+        that:
+          - bp_users_auth_mol_keys.results | map(attribute='stat.mode') | unique | list == ['0600']
+          - bp_users_auth_mol_keys.results | map(attribute='stat.pw_name') | unique | list == ['spuser']
+          - (bp_users_auth_mol_cfg.content | b64decode) is search('port=45390')
+          - (bp_users_auth_mol_cfg.content | b64decode) is search('enc_key=0123456789abcdef')

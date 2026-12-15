@@ -1,0 +1,59 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Read redis.conf and sentinel.conf
+      ansible.builtin.slurp:
+        src: "/etc/redis/{{ item }}"
+      loop: [redis.conf, sentinel.conf]
+      register: bp_redis_mol_conf
+
+    - name: Check the rendered keys
+      ansible.builtin.assert:
+        that:
+          - (bp_redis_mol_conf.results[0].content | b64decode) is search('masteruser bpadmin')
+          - (bp_redis_mol_conf.results[0].content | b64decode) is search('replica-announce-ip bp-node1')
+          - (bp_redis_mol_conf.results[0].content | b64decode) is not search('replicaof')
+          - (bp_redis_mol_conf.results[1].content | b64decode) is search('sentinel monitor bpmaster bp-node1 6379 1')
+          - (bp_redis_mol_conf.results[1].content | b64decode) is search('sentinel resolve-hostnames yes')
+          - (bp_redis_mol_conf.results[1].content | b64decode) is search('sentinel announce-hostnames yes')
+          - (bp_redis_mol_conf.results[1].content | b64decode) is search('sentinel sentinel-user bpadmin')
+
+    - name: Break a value at run time (as if somebody had changed it)
+      ansible.builtin.command:
+        argv: [redis-cli, --user, bpadmin, -p, "6379", --no-auth-warning, CONFIG, SET, masterauth, wrong]
+      environment:
+        REDISCLI_AUTH: RedisAdm0123456789abcdefghijklmno
+      changed_when: true
+      no_log: true
+
+    - name: Touch the file so that a rewrite would show (mtime stays when the role leaves it alone)
+      ansible.builtin.stat:
+        path: /etc/redis/redis.conf
+      register: bp_redis_mol_before
+
+    - name: Run the role again
+      ansible.builtin.include_role:
+        name: bp_redis
+
+    - name: Read the value again
+      ansible.builtin.command:
+        argv: [redis-cli, --user, bpadmin, -p, "6379", --no-auth-warning, CONFIG, GET, masterauth]
+      environment:
+        REDISCLI_AUTH: RedisAdm0123456789abcdefghijklmno
+      register: bp_redis_mol_value
+      changed_when: false
+      no_log: true
+
+    - name: Look at the file again
+      ansible.builtin.stat:
+        path: /etc/redis/redis.conf
+      register: bp_redis_mol_after
+
+    - name: Check that the value is back and the file was not rendered again
+      ansible.builtin.assert:
+        that:
+          - bp_redis_mol_value.stdout_lines[1] == 'RedisAdm0123456789abcdefghijklmno'
+          - bp_redis_mol_before.stat.checksum == bp_redis_mol_after.stat.checksum
+          - bp_redis_mol_before.stat.mtime == bp_redis_mol_after.stat.mtime

@@ -1,0 +1,41 @@
+{#- Builds INPUT rules from catalog/roles.yaml `firewall`. Cluster-internal traffic is allowed as a whole. -#}
+{%- set fw = bp_firewall_catalog.firewall -%}
+{%- set sources = {'cluster_cidr': bp_cluster_cidr, 'snmp_source': bp_options.snmp_source | default('')} -%}
+{%- set ns = namespace(lines=[]) -%}
+{%- macro rule(r) -%}
+-A INPUT{% if r.from is defined %} -s {{ sources[r.from] }}{% endif %}
+{%- if r.proto == 'vrrp' %} -p 112
+{%- elif r.proto != 'all' %} -p {{ r.proto }} -m {{ r.proto }} --dport {{ bp_firewall_catalog[r.port] if r.port is string else r.port }}
+{%- endif %} -j ACCEPT
+{%- endmacro -%}
+{%- for r in fw.all_hosts -%}
+{%- set ns.lines = ns.lines + [rule(r) | trim] -%}
+{%- endfor -%}
+{%- for role, rules in fw.by_role.items() if role in bp_roles -%}
+{%- for r in rules if r.when_component is not defined or r.when_component in bp_components -%}
+{%- set ns.lines = ns.lines + [rule(r) | trim] -%}
+{%- endfor -%}
+{%- endfor -%}
+{%- for component, rules in fw.by_component.items() if component in bp_components -%}
+{%- for r in rules if r.when_option is not defined or bp_options[r.when_option] | default(false) -%}
+{%- set ns.lines = ns.lines + [rule(r) | trim] -%}
+{%- endfor -%}
+{%- endfor -%}
+{%- if bp_options.snmp_source -%}
+{%- for r in fw.optional.snmp_source -%}
+{%- set ns.lines = ns.lines + [rule(r) | trim] -%}
+{%- endfor -%}
+{%- endif -%}
+# Managed by bp-deploy (F30 firewall). Edit the answer file, not this file.
+*filter
+:INPUT ACCEPT [0:0]
+:FORWARD {{ bp_firewall_forward_policy }} [0:0]
+:OUTPUT ACCEPT [0:0]
+-A INPUT -i lo -j ACCEPT
+-A INPUT -m state --state RELATED,ESTABLISHED -j ACCEPT
+-A INPUT -p icmp -j ACCEPT
+{% for line in ns.lines %}
+{{ line }}
+{% endfor %}
+{{ bp_firewall_reject_rule }}
+COMMIT

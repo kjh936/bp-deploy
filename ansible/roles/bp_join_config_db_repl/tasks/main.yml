@@ -1,0 +1,256 @@
+---
+# J10 config-db-repl: guide Config DB replication steps 4-9. Skipped when there is no slave (single) or the slave
+# already replicates. The dump/restore part is not reversible: it stops (exit code 8) when the slave already holds
+# data and J10 is not in bp_force.
+- name: Replicate the Config DB master to the slave
+  when:
+    - bp_config_db is mapping
+    - bp_config_db.slave is string
+  vars:
+    bp_join_config_db_repl_master: "{{ bp_config_db.master }}"
+    # delegate_to is templated before `when`, so a missing slave (single mode) must still give a valid host name
+    bp_join_config_db_repl_slave: "{{ bp_config_db.slave | default(inventory_hostname, true) }}"
+  block:
+    - name: Read the replication state of the Config DB slave
+      community.mysql.mysql_replication:
+        mode: getreplica
+        login_user: "{{ bp_join_config_db_repl_user }}"
+        login_password: "{{ bp_secrets.mariadb.root_password }}"
+        login_unix_socket: "{{ bp_join_config_db_repl_socket }}"
+      delegate_to: "{{ bp_join_config_db_repl_slave }}"
+      register: bp_join_config_db_repl_state
+      changed_when: false
+      no_log: true
+
+    - name: Remember whether replication already runs
+      ansible.builtin.set_fact:
+        bp_join_config_db_repl_running: >-
+          {{ bp_join_config_db_repl_state.Slave_IO_Running | default('No') == 'Yes' and
+             bp_join_config_db_repl_state.Slave_SQL_Running | default('No') == 'Yes' }}
+
+    - name: Count the tables of sp_config and sp_reporting on the slave
+      community.mysql.mysql_query:
+        query: >-
+          SELECT COUNT(*) AS n FROM information_schema.tables
+          WHERE table_schema IN ({{ "'" ~ (bp_join_config_db_repl_databases | join("','")) ~ "'" }})
+        login_user: "{{ bp_join_config_db_repl_user }}"
+        login_password: "{{ bp_secrets.mariadb.root_password }}"
+        login_unix_socket: "{{ bp_join_config_db_repl_socket }}"
+      delegate_to: "{{ bp_join_config_db_repl_slave }}"
+      register: bp_join_config_db_repl_slave_tables
+      changed_when: false
+      no_log: true
+      when: not bp_join_config_db_repl_running
+
+    - name: Count the tables of sp_config and sp_reporting on the master
+      community.mysql.mysql_query:
+        query: >-
+          SELECT COUNT(*) AS n FROM information_schema.tables
+          WHERE table_schema IN ({{ "'" ~ (bp_join_config_db_repl_databases | join("','")) ~ "'" }})
+        login_user: "{{ bp_join_config_db_repl_user }}"
+        login_password: "{{ bp_secrets.mariadb.root_password }}"
+        login_unix_socket: "{{ bp_join_config_db_repl_socket }}"
+      delegate_to: "{{ bp_join_config_db_repl_master }}"
+      register: bp_join_config_db_repl_master_tables
+      changed_when: false
+      no_log: true
+      when: not bp_join_config_db_repl_running
+
+    - name: Stop when the master has no Config DB data to copy
+      ansible.builtin.fail:
+        msg: |-
+          [E4] 무엇이: {{ bp_join_config_db_repl_master }}에 sp_config 데이터가 없어 복제할 내용이 없습니다.
+          왜: master에서 dbCreate.sh(F80)가 끝나지 않았습니다.
+          다음 할 일: master에서 'bp-firstboot --rerun F80'을 실행한 뒤 'bp-cluster-join --from J10'을 다시 실행하세요.
+      when:
+        - not bp_join_config_db_repl_running
+        - bp_join_config_db_repl_master_tables.query_result[0][0].n | int == 0
+
+    - name: Stop when the slave already has data and J10 is not forced
+      ansible.builtin.fail:
+        msg: |-
+          [E8] 무엇이: {{ bp_join_config_db_repl_slave }}에 sp_config/sp_reporting 테이블이
+          이미 {{ bp_join_config_db_repl_slave_tables.query_result[0][0].n }}개 있습니다.
+          왜: master 덤프를 복원하면 slave의 기존 데이터가 덮어써지고 되돌릴 수 없습니다.
+          다음 할 일: 지워도 되는 데이터인지 확인한 뒤 'bp-cluster-join --from J10 --force J10'으로 다시 실행하세요.
+      when:
+        - not bp_join_config_db_repl_running
+        - bp_join_config_db_repl_slave_tables.query_result[0][0].n | int > 0
+        - "'J10' not in bp_force"
+
+    - name: Dump on the master, restore on the slave and start replication
+      when:
+        - not bp_join_config_db_repl_running
+        - not ansible_check_mode
+      block:
+        - name: Stop Config Server on its hosts before the dump
+          ansible.builtin.systemd:
+            name: "{{ bp_join_config_db_repl_config_server_unit }}"
+            state: stopped
+          delegate_to: "{{ item }}"
+          loop: "{{ bp_config_servers }}"
+          register: bp_join_config_db_repl_stop_cs
+          failed_when:
+            - bp_join_config_db_repl_stop_cs is failed
+            - "'Could not find' not in (bp_join_config_db_repl_stop_cs.msg | default(''))"
+
+        - name: Stop the Portal Web Server on its hosts before the dump
+          ansible.builtin.systemd:
+            name: "{{ bp_join_config_db_repl_portal_unit }}"
+            state: stopped
+          delegate_to: "{{ item }}"
+          loop: "{{ bp_web_hosts }}"
+          register: bp_join_config_db_repl_stop_portal
+          failed_when:
+            - bp_join_config_db_repl_stop_portal is failed
+            - "'Could not find' not in (bp_join_config_db_repl_stop_portal.msg | default(''))"
+
+        - name: Create a private work directory on the master
+          ansible.builtin.tempfile:
+            state: directory
+            suffix: .bp-join
+          delegate_to: "{{ bp_join_config_db_repl_master }}"
+          register: bp_join_config_db_repl_master_dir
+
+        - name: Create a private work directory on the slave
+          ansible.builtin.tempfile:
+            state: directory
+            suffix: .bp-join
+          delegate_to: "{{ bp_join_config_db_repl_slave }}"
+          register: bp_join_config_db_repl_slave_dir
+
+        - name: Create a private work directory on the controller
+          ansible.builtin.tempfile:
+            state: directory
+            suffix: .bp-join
+          delegate_to: localhost
+          register: bp_join_config_db_repl_local_dir
+
+        - name: Write the client option file on the master (0600, password not on a command line)
+          ansible.builtin.template:
+            src: client.cnf.j2
+            dest: "{{ bp_join_config_db_repl_master_dir.path }}/client.cnf"
+            mode: "0600"
+          delegate_to: "{{ bp_join_config_db_repl_master }}"
+          no_log: true
+
+        - name: Write the client option file on the slave (0600, password not on a command line)
+          ansible.builtin.template:
+            src: client.cnf.j2
+            dest: "{{ bp_join_config_db_repl_slave_dir.path }}/client.cnf"
+            mode: "0600"
+          delegate_to: "{{ bp_join_config_db_repl_slave }}"
+          no_log: true
+
+        - name: Dump sp_config and sp_reporting on the master
+          ansible.builtin.command:
+            argv: >-
+              {{ [bp_join_config_db_repl_mysqldump,
+                  '--defaults-extra-file=' ~ bp_join_config_db_repl_master_dir.path ~ '/client.cnf',
+                  '--single-transaction', '--master-data=2', '--hex-blob', '--default-character-set=utf8',
+                  '--result-file=' ~ bp_join_config_db_repl_master_dir.path ~ '/dump.sql',
+                  '--databases'] + bp_join_config_db_repl_databases }}
+          delegate_to: "{{ bp_join_config_db_repl_master }}"
+          changed_when: true
+          no_log: true
+
+        - name: Read the binary log position from the dump header
+          ansible.builtin.command:
+            argv:
+              - grep
+              - -m1
+              - "^-- CHANGE MASTER TO"
+              - "{{ bp_join_config_db_repl_master_dir.path }}/dump.sql"
+          delegate_to: "{{ bp_join_config_db_repl_master }}"
+          register: bp_join_config_db_repl_header
+          changed_when: false
+
+        - name: Fetch the dump to the controller
+          ansible.builtin.fetch:
+            src: "{{ bp_join_config_db_repl_master_dir.path }}/dump.sql"
+            dest: "{{ bp_join_config_db_repl_local_dir.path }}/dump.sql"
+            flat: true
+          delegate_to: "{{ bp_join_config_db_repl_master }}"
+          diff: false
+          no_log: true
+
+        - name: Copy the dump to the slave
+          ansible.builtin.copy:
+            src: "{{ bp_join_config_db_repl_local_dir.path }}/dump.sql"
+            dest: "{{ bp_join_config_db_repl_slave_dir.path }}/dump.sql"
+            mode: "0600"
+          delegate_to: "{{ bp_join_config_db_repl_slave }}"
+          diff: false
+          no_log: true
+
+        - name: Restore the dump on the slave
+          ansible.builtin.command:
+            argv:
+              - "{{ bp_join_config_db_repl_mysql }}"
+              - "--defaults-extra-file={{ bp_join_config_db_repl_slave_dir.path }}/client.cnf"
+              - -e
+              - "source {{ bp_join_config_db_repl_slave_dir.path }}/dump.sql"
+          delegate_to: "{{ bp_join_config_db_repl_slave }}"
+          changed_when: true
+          no_log: true
+
+        - name: Mark the slave copy of data_availability as SLAVE
+          community.mysql.mysql_query:
+            query: "{{ bp_join_config_db_repl_slave_state_sql }}"
+            login_user: "{{ bp_join_config_db_repl_user }}"
+            login_password: "{{ bp_secrets.mariadb.root_password }}"
+            login_unix_socket: "{{ bp_join_config_db_repl_socket }}"
+          delegate_to: "{{ bp_join_config_db_repl_slave }}"
+          no_log: true
+
+        - name: Point the slave at the master position from the dump header
+          community.mysql.mysql_replication:
+            mode: changeprimary
+            primary_host: "{{ bp_join_config_db_repl_master }}"
+            primary_user: "{{ bp_join_config_db_repl_replicator }}"
+            primary_password: "{{ bp_secrets.mariadb.replicator_password }}"
+            primary_log_file: "{{ bp_join_config_db_repl_log_file }}"
+            primary_log_pos: "{{ bp_join_config_db_repl_log_pos }}"
+            login_user: "{{ bp_join_config_db_repl_user }}"
+            login_password: "{{ bp_secrets.mariadb.root_password }}"
+            login_unix_socket: "{{ bp_join_config_db_repl_socket }}"
+          delegate_to: "{{ bp_join_config_db_repl_slave }}"
+          vars:
+            bp_join_config_db_repl_log_file: >-
+              {{ bp_join_config_db_repl_header.stdout | regex_search("MASTER_LOG_FILE='([^']+)'", '\\1') | first }}
+            bp_join_config_db_repl_log_pos: >-
+              {{ bp_join_config_db_repl_header.stdout | regex_search('MASTER_LOG_POS=([0-9]+)', '\\1') | first }}
+          no_log: true
+
+        - name: Start replication on the slave
+          community.mysql.mysql_replication:
+            mode: startreplica
+            login_user: "{{ bp_join_config_db_repl_user }}"
+            login_password: "{{ bp_secrets.mariadb.root_password }}"
+            login_unix_socket: "{{ bp_join_config_db_repl_socket }}"
+          delegate_to: "{{ bp_join_config_db_repl_slave }}"
+          no_log: true
+      always:
+        - name: Remove the work directory on the master
+          ansible.builtin.file:
+            path: "{{ bp_join_config_db_repl_master_dir.path }}"
+            state: absent
+          delegate_to: "{{ bp_join_config_db_repl_master }}"
+          when: bp_join_config_db_repl_master_dir.path is defined
+
+        - name: Remove the work directory on the slave
+          ansible.builtin.file:
+            path: "{{ bp_join_config_db_repl_slave_dir.path }}"
+            state: absent
+          delegate_to: "{{ bp_join_config_db_repl_slave }}"
+          when: bp_join_config_db_repl_slave_dir.path is defined
+
+        - name: Remove the work directory on the controller
+          ansible.builtin.file:
+            path: "{{ bp_join_config_db_repl_local_dir.path }}"
+            state: absent
+          delegate_to: localhost
+          when: bp_join_config_db_repl_local_dir.path is defined
+
+    - name: Verify replication on the slave
+      ansible.builtin.import_tasks: verify.yml

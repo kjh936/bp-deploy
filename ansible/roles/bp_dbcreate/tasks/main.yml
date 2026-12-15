@@ -1,4 +1,88 @@
 ---
-# F80 bp_dbcreate: tasks are implemented in stage 2 (ansible-firstboot).
-# Variables: docs/contracts/inventory.md
-[]
+# F80 db-create: run dbCreate.sh once. It is irreversible, so existing data stops the run unless F80 is forced.
+- name: Create the marker directory
+  ansible.builtin.file:
+    path: "{{ bp_dbcreate_marker | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [F80]
+
+- name: Count the tables of the Config DB
+  community.mysql.mysql_query:
+    query: "SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = '{{ bp_dbcreate_db }}'"
+    login_user: root
+    login_password: "{{ bp_secrets.mariadb.root_password }}"
+    login_unix_socket: "{{ bp_dbcreate_socket }}"
+  register: bp_dbcreate_tables
+  changed_when: false
+  no_log: true
+  tags: [F80]
+
+- name: Look for the done marker
+  ansible.builtin.stat:
+    path: "{{ bp_dbcreate_marker }}"
+  register: bp_dbcreate_done
+  tags: [F80]
+
+- name: Decide what to do
+  ansible.builtin.set_fact:
+    bp_dbcreate_has_data: "{{ bp_dbcreate_tables.query_result[0][0].n | int > 0 }}"
+    bp_dbcreate_forced: "{{ bp_dbcreate_step in bp_force }}"
+  tags: [F80]
+
+- name: Stop when the Config DB already has data that this tool did not create
+  ansible.builtin.fail:
+    msg: |-
+      [E8] 무엇이: {{ bp_dbcreate_db }} 데이터베이스에 이미 데이터가 있습니다 (테이블 {{ bp_dbcreate_tables.query_result[0][0].n }}개).
+      왜: dbCreate.sh를 다시 실행하면 기존 설정과 데이터가 지워질 수 있고, 이 도구가 만든 데이터인지 확인되지 않았습니다.
+      다음 할 일: 정말 다시 만들려면 먼저 백업한 뒤 'bp-firstboot --rerun F80 --force F80'으로 실행하세요.
+  when:
+    - bp_dbcreate_has_data
+    - not bp_dbcreate_done.stat.exists
+    - not bp_dbcreate_forced
+  tags: [F80]
+
+- name: Run dbCreate.sh
+  ansible.builtin.command:
+    argv: "{{ [bp_dbcreate_script] + bp_dbcreate_args }}"
+    stdin: "{{ bp_dbcreate_stdin if bp_dbcreate_stdin | length > 0 else omit }}"
+  async: "{{ bp_dbcreate_timeout }}"
+  poll: 5
+  changed_when: true
+  no_log: true
+  register: bp_dbcreate_run
+  when: not bp_dbcreate_has_data or bp_dbcreate_forced
+  tags: [F80]
+
+- name: Count the tables again
+  community.mysql.mysql_query:
+    query: "SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = '{{ bp_dbcreate_db }}'"
+    login_user: root
+    login_password: "{{ bp_secrets.mariadb.root_password }}"
+    login_unix_socket: "{{ bp_dbcreate_socket }}"
+  register: bp_dbcreate_after
+  changed_when: false
+  no_log: true
+  tags: [F80]
+
+- name: Check that the Config DB exists
+  ansible.builtin.assert:
+    that: bp_dbcreate_after.query_result[0][0].n | int > 0
+    quiet: true
+    fail_msg: |-
+      무엇이: {{ bp_dbcreate_db }} 데이터베이스가 만들어지지 않았습니다.
+      왜: dbCreate.sh가 테이블을 만들지 못했습니다.
+      다음 할 일: '{{ bp_dbcreate_script }}'를 직접 실행해 출력을 확인한 뒤 'bp-firstboot --rerun F80 --force F80'을 실행하세요.
+  tags: [F80]
+
+- name: Remember that this tool created the Config DB
+  ansible.builtin.copy:
+    content: "created by bp-deploy F80\n"
+    dest: "{{ bp_dbcreate_marker }}"
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+  tags: [F80]

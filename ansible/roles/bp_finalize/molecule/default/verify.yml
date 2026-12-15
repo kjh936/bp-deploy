@@ -1,0 +1,23 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Look for the old banner
+      ansible.builtin.stat:
+        path: /etc/issue.d/50-bp-deploy.issue
+      register: bp_finalize_mol_banner
+
+    - name: Read the unit state
+      ansible.builtin.command: systemctl is-enabled {{ item }}  # noqa: command-instead-of-module
+      loop: [bp-firstboot, bp-cluster-join-local]
+      register: bp_finalize_mol_units
+      changed_when: false
+      failed_when: false
+
+    - name: Check
+      ansible.builtin.assert:
+        that:
+          - not bp_finalize_mol_banner.stat.exists
+          - bp_finalize_mol_units.results[0].stdout != 'enabled'
+          - bp_finalize_mol_units.results[1].stdout == 'enabled'

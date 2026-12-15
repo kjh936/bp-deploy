@@ -1,4 +1,33 @@
 ---
-# F70 bp_elastic: tasks are implemented in stage 2 (ansible-firstboot).
-# Variables: docs/contracts/inventory.md
-[]
+# F70 elastic: elasticsearch.yml and enable. The service starts at the next boot (first-boot ends with a reboot).
+- name: Write elasticsearch.yml
+  ansible.builtin.template:
+    src: elasticsearch.yml.j2
+    dest: "{{ bp_elastic_conf }}"
+    owner: root
+    group: "{{ bp_elastic_group }}"
+    mode: "0660"
+    backup: true
+  tags: [F70]
+
+- name: Enable elasticsearch
+  ansible.builtin.systemd:
+    name: "{{ bp_elastic_service }}"
+    enabled: true
+  tags: [F70]
+
+- name: Read the elasticsearch unit state
+  ansible.builtin.systemd:
+    name: "{{ bp_elastic_service }}"
+  register: bp_elastic_unit
+  tags: [F70]
+
+- name: Check the configuration file and the unit
+  ansible.builtin.assert:
+    that: bp_elastic_unit.status.UnitFileState | default('') == 'enabled'
+    quiet: true
+    fail_msg: |-
+      무엇이: elasticsearch 서비스가 enable 상태가 아닙니다.
+      왜: 유닛이 없거나 enable에 실패했습니다.
+      다음 할 일: 'systemctl status {{ bp_elastic_service }}'를 확인한 뒤 'bp-firstboot --rerun F70'을 실행하세요.
+  tags: [F70]

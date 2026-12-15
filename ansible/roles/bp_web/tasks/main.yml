@@ -1,4 +1,69 @@
 ---
-# F65 bp_web: tasks are implemented in stage 2 (ansible-firstboot).
-# Variables: docs/contracts/inventory.md
-[]
+# F65 web: nginx upstreams and keepalived. The services are started by J60, not here.
+- name: Write the nginx configuration
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  loop:
+    - {src: nginx-servicepattern.conf.j2, dest: "{{ bp_web_nginx_conf }}"}
+    - {src: users-auth_upstream.inc.j2, dest: "{{ bp_web_conf_dir }}/users-auth_upstream.inc"}
+    - {src: users-auth_location.inc.j2, dest: "{{ bp_web_conf_dir }}/users-auth_location.inc"}
+  loop_control:
+    label: "{{ item.dest }}"
+  when: "'web' in bp_roles"
+  tags: [F65]
+
+- name: Write keepalived.conf
+  ansible.builtin.template:
+    src: keepalived.conf.j2
+    dest: "{{ bp_web_keepalived_conf }}"
+    owner: root
+    group: root
+    mode: "0600"
+    backup: true
+  no_log: true
+  when:
+    - "'vrrp' in bp_roles"
+    - bp_vip is not none
+  tags: [F65]
+
+- name: Test the nginx configuration
+  ansible.builtin.command: "{{ bp_web_nginx_test }}"
+  register: bp_web_nginx_result
+  changed_when: false
+  failed_when: false
+  when: "'web' in bp_roles"
+  tags: [F65]
+
+- name: Check the nginx test
+  ansible.builtin.assert:
+    that: bp_web_nginx_result.rc | default(0) == 0
+    quiet: true
+    fail_msg: |-
+      무엇이: 'nginx -t'가 실패했습니다.
+      왜: {{ bp_web_nginx_result.stderr | default('') }}
+      다음 할 일: '{{ bp_web_conf_dir }}'의 파일을 확인하고 server.pem이 있는지 본 뒤 'bp-firstboot --rerun F65'를 실행하세요.
+  when: "'web' in bp_roles"
+  tags: [F65]
+
+- name: Check that keepalived.conf exists
+  ansible.builtin.stat:
+    path: "{{ bp_web_keepalived_conf }}"
+  register: bp_web_keepalived_stat
+  when: "'vrrp' in bp_roles"
+  tags: [F65]
+
+- name: Check the keepalived file
+  ansible.builtin.assert:
+    that: bp_web_keepalived_stat.stat.exists
+    quiet: true
+    fail_msg: |-
+      무엇이: keepalived.conf가 만들어지지 않았습니다.
+      왜: site.vip가 없는데 vrrp 역할이 붙었거나 렌더링이 실패했습니다.
+      다음 할 일: 응답 파일의 site.vip를 확인한 뒤 'bp-firstboot --rerun F65'를 실행하세요.
+  when: "'vrrp' in bp_roles"
+  tags: [F65]

@@ -1,0 +1,20 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Read the file through the bind mount
+      ansible.builtin.slurp:
+        src: /usr/lib/servicepattern/audio/keep.txt
+      register: bp_storage_mol_keep
+
+    - name: Look at the mount table
+      ansible.builtin.command: findmnt -n -o TARGET /var/lib/mysql
+      register: bp_storage_mol_findmnt
+      changed_when: false
+
+    - name: Check
+      ansible.builtin.assert:
+        that:
+          - bp_storage_mol_keep.content | b64decode == 'kept'
+          - bp_storage_mol_findmnt.stdout == '/var/lib/mysql'

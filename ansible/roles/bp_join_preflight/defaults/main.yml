@@ -1,0 +1,14 @@
+---
+# J00 bp_join_preflight defaults (design "cluster-join 단계" J00, "재시도와 대기").
+bp_join_preflight_state_dir: /var/lib/bp-deploy/state
+bp_join_preflight_node_etc_dir: /etc/bp-deploy
+bp_join_preflight_image_release_file: /etc/bp-image-release
+# Wait for the other nodes' first-boot (F90 done): 1 minute apart, 30 minutes at most (31 attempts = 30 waits).
+bp_join_preflight_wait_retries: 31
+bp_join_preflight_wait_delay: 60
+# chrony must be synchronised within 5 minutes (10 s apart). In J00 this is an ERROR (first-boot F20 only warns).
+bp_join_preflight_chrony_retries: 31
+bp_join_preflight_chrony_delay: 10
+bp_join_preflight_max_time_offset_s: 1
+bp_join_preflight_chronyc: chronyc
+bp_join_preflight_getent: getent

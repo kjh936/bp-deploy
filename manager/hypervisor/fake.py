@@ -1,3 +1,4 @@
+# ruff: noqa: E501  (Korean messages count as double width)
 """In-memory Hypervisor for tests. No network, no files."""
 
 from __future__ import annotations
@@ -22,6 +23,8 @@ class FakeHypervisor(Hypervisor):
         self.vms: dict[str, VmSpec] = {}
         self.powered: set[str] = set()
         self.deleted: list[tuple[str, str]] = []
+        self.fail_create_for: set[str] = set()  # hostnames whose create_vm raises
+        self.on_create: Callable[[VmSpec], None] | None = None  # test hook, called before anything is made
         self._counter = 0
         self.credential_uses = 0  # calls that used the account (must stay 0 before trust)
         self.probes = 0
@@ -76,11 +79,27 @@ class FakeHypervisor(Hypervisor):
         self.images[target] = sha256
         return CreatedResource("image", f"img-{sha256[:8]}", f"img-{sha256[:8]}", target)
 
+    def planned_resources(self, spec: VmSpec) -> list[CreatedResource]:
+        h = spec.hostname
+        loc = "pool:default"
+        return [
+            CreatedResource("disk", f"{h}-os.qcow2", f"/fake/{h}-os.qcow2", loc),
+            CreatedResource("disk", f"{h}-data.qcow2", f"/fake/{h}-data.qcow2", loc),
+            CreatedResource("seed_iso", f"seed-{h}.iso", f"/fake/seed-{h}.iso", loc),
+            CreatedResource("vm", h, "", loc),
+        ]
+
     def create_vm(self, spec: VmSpec, on_created: Callable[[CreatedResource], None]) -> str:
         self._need_reachable()
+        if self.on_create is not None:
+            self.on_create(spec)
         self._counter += 1
         ref = f"fake-vm-{self._counter}"
-        on_created(CreatedResource("disk", f"{spec.hostname}-os", f"{ref}-os", "pool:default"))
+        planned = self.planned_resources(spec)
+        for res in planned[:3]:
+            on_created(res)
+        if spec.hostname in self.fail_create_for:
+            raise ManagerError(502, "kvm_command_failed", "KVM 호스트에서 VM 등록에 실패했습니다.", "libvirt 상태를 확인하세요.")
         on_created(CreatedResource("vm", spec.hostname, ref, "pool:default"))
         self.vms[ref] = spec
         return ref
@@ -89,7 +108,7 @@ class FakeHypervisor(Hypervisor):
         self.powered.add(ref)
 
     def vm_stage(self, ref: str) -> str:
-        return "firstboot" if ref in self.powered else "pending"
+        return "power_on" if ref in self.powered else "disk"
 
     def vm_address(self, ref: str) -> str | None:
         return None

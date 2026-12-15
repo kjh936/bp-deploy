@@ -16,7 +16,7 @@ from .api import register
 from .errors import ManagerError
 from .hypervisor.base import HypervisorFactory
 from .security import install_security
-from .state import AppState
+from .state import AppState, VmConnect
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 log = logging.getLogger("bp-deploy-manager")
@@ -29,12 +29,18 @@ class NoCacheStatic(StaticFiles):
         return response
 
 
-def create_app(token: str, port: int, log_dir: Path, factory: HypervisorFactory | None = None) -> FastAPI:
+def create_app(
+    token: str,
+    port: int,
+    log_dir: Path,
+    factory: HypervisorFactory | None = None,
+    vm_connect: VmConnect | None = None,
+) -> FastAPI:
     app = FastAPI(
         title="bp-deploy-manager", version=__version__,
         docs_url=None, redoc_url=None, openapi_url=None,  # no self-describing endpoints
     )  # fmt: skip
-    app.state.bp = AppState(token=token, port=port, log_dir=log_dir, factory=factory)
+    app.state.bp = AppState(token=token, port=port, log_dir=log_dir, factory=factory, vm_connect=vm_connect)
 
     @app.exception_handler(ManagerError)
     async def manager_error(_: Request, exc: ManagerError) -> JSONResponse:

@@ -1,0 +1,13 @@
+---
+- name: Prepare
+  ansible.builtin.import_playbook: ../../../bp_identity/molecule/shared/prepare-common.yml
+
+- name: Seed a file in a role path
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Create an existing audio file that must survive the bind mount
+      ansible.builtin.copy:
+        dest: /usr/lib/servicepattern/audio/keep.txt
+        content: kept
+        mode: "0644"

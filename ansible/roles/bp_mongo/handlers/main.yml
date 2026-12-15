@@ -1,3 +1,5 @@
 ---
-# F50 bp_mongo handlers (stage 2).
-[]
+- name: Restart mongod
+  ansible.builtin.systemd:
+    name: "{{ bp_mongo_service }}"
+    state: restarted

@@ -1,0 +1,68 @@
+---
+# J15 reporting-db-repl: only when the Reporting DB runs on other hosts than the Config DB. On the same host,
+# sp_reporting is already in the J10 dump. A new install has no tenant data yet, so replication starts at the master's
+# current position (SHOW MASTER STATUS) without a dump. TODO(BP 확인) OI-07
+- name: Replicate the Reporting DB master to the slave
+  when:
+    - bp_reporting_db is mapping
+    - bp_reporting_db.slave is string
+    - bp_config_db is mapping
+    - bp_reporting_db.master != bp_config_db.master
+  vars:
+    # delegate_to is templated before `when`, so missing hosts (no Reporting DB) must still give a valid host name
+    bp_join_reporting_db_repl_master: "{{ (bp_reporting_db | default({}, true)).master | default(inventory_hostname, true) }}"
+    bp_join_reporting_db_repl_slave: "{{ (bp_reporting_db | default({}, true)).slave | default(inventory_hostname, true) }}"
+  block:
+    - name: Read the replication state of the Reporting DB slave
+      community.mysql.mysql_replication:
+        mode: getreplica
+        login_user: "{{ bp_join_reporting_db_repl_user }}"
+        login_password: "{{ bp_secrets.mariadb.root_password }}"
+        login_unix_socket: "{{ bp_join_reporting_db_repl_socket }}"
+      delegate_to: "{{ bp_join_reporting_db_repl_slave }}"
+      register: bp_join_reporting_db_repl_state
+      changed_when: false
+      no_log: true
+
+    - name: Start replication from the current master position
+      when:
+        - bp_join_reporting_db_repl_state.Slave_IO_Running | default('No') != 'Yes' or
+          bp_join_reporting_db_repl_state.Slave_SQL_Running | default('No') != 'Yes'
+        - not ansible_check_mode
+      block:
+        - name: Read the master binary log position
+          community.mysql.mysql_replication:
+            mode: getprimary
+            login_user: "{{ bp_join_reporting_db_repl_user }}"
+            login_password: "{{ bp_secrets.mariadb.root_password }}"
+            login_unix_socket: "{{ bp_join_reporting_db_repl_socket }}"
+          delegate_to: "{{ bp_join_reporting_db_repl_master }}"
+          register: bp_join_reporting_db_repl_position
+          changed_when: false
+          no_log: true
+
+        - name: Point the slave at the master position
+          community.mysql.mysql_replication:
+            mode: changeprimary
+            primary_host: "{{ bp_join_reporting_db_repl_master }}"
+            primary_user: "{{ bp_join_reporting_db_repl_replicator }}"
+            primary_password: "{{ bp_secrets.mariadb.replicator_password }}"
+            primary_log_file: "{{ bp_join_reporting_db_repl_position.File }}"
+            primary_log_pos: "{{ bp_join_reporting_db_repl_position.Position }}"
+            login_user: "{{ bp_join_reporting_db_repl_user }}"
+            login_password: "{{ bp_secrets.mariadb.root_password }}"
+            login_unix_socket: "{{ bp_join_reporting_db_repl_socket }}"
+          delegate_to: "{{ bp_join_reporting_db_repl_slave }}"
+          no_log: true
+
+        - name: Start replication on the slave
+          community.mysql.mysql_replication:
+            mode: startreplica
+            login_user: "{{ bp_join_reporting_db_repl_user }}"
+            login_password: "{{ bp_secrets.mariadb.root_password }}"
+            login_unix_socket: "{{ bp_join_reporting_db_repl_socket }}"
+          delegate_to: "{{ bp_join_reporting_db_repl_slave }}"
+          no_log: true
+
+    - name: Verify replication on the Reporting DB slave
+      ansible.builtin.import_tasks: verify.yml

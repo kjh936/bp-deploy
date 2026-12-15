@@ -1,0 +1,9 @@
+# Managed by bp-deploy (F70 elastic). Edit the answer file, not this file.
+cluster.name: {{ bp_elastic_cluster_name }}
+node.name: {{ bp_node_name }}
+path.data: {{ bp_elastic_data_path }}
+path.logs: {{ bp_elastic_log_path }}
+network.host: {{ bp_ip }}
+http.port: {{ bp_elastic_http_port }}
+discovery.type: {{ bp_elastic_discovery_type }}
+xpack.security.enabled: {{ bp_elastic_security_enabled | bool | lower }}

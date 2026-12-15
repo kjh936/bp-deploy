@@ -35,3 +35,7 @@ bp_image_bp_config_files:
 bp_image_bp_defaults_dir: /opt/bp-deploy/rpm-defaults
 bp_image_bp_unit_dir: /etc/systemd/system
 bp_image_bp_firstboot_unit: bp-firstboot.service
+# Offline collection bundle inside the image (made by tools/bundle-collections.sh, packed by Packer, D-51).
+bp_image_bp_collections_dir: "{{ bp_image_bp_tool_dir }}/ansible/collections"
+# Playbooks whose syntax must pass inside the image (firstboot and cluster-join run offline on site).
+bp_image_bp_syntax_playbooks: [firstboot.yml, cluster-join.yml]

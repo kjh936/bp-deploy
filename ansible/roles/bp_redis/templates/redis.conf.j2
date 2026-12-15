@@ -1,0 +1,15 @@
+# Managed by bp-deploy (F55 redis). Created once; Redis rewrites this file at run time.
+port {{ bp_redis_port }}
+bind 0.0.0.0 -::*
+protected-mode no
+daemonize no
+supervised systemd
+dir {{ bp_redis_data_dir }}
+logfile {{ bp_redis_log_dir }}/redis.log
+aclfile {{ bp_redis_conf_dir }}/redis.acl
+masteruser {{ bp_redis_replication_user }}
+masterauth {{ bp_redis_replication_password }}
+replica-announce-ip {{ bp_node_name }}
+{% if bp_redis_is_replica | bool %}
+replicaof {{ bp_redis.master }} {{ bp_redis_port }}
+{% endif %}

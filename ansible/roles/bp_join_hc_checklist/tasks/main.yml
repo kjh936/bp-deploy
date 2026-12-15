@@ -1,0 +1,43 @@
+---
+# J70 hc-checklist: write the checklist, show it, then stop and wait for the operator (state waiting_operator, exit code 7).
+# Not an error: the bp_state callback turns the [W7] marker into exit code 7. A completed run (J90 done) does not stop again.
+- name: Write the H&C checklist
+  ansible.builtin.template:
+    src: hc-checklist.md.j2
+    dest: "{{ bp_join_hc_checklist_file }}"
+    mode: "0644"
+  when: not ansible_check_mode
+
+- name: Read the checklist back for the console
+  ansible.builtin.slurp:
+    src: "{{ bp_join_hc_checklist_file }}"
+  register: bp_join_hc_checklist_text
+  when: not ansible_check_mode
+
+- name: Show the checklist
+  ansible.builtin.debug:
+    msg: "{{ (bp_join_hc_checklist_text.content | b64decode).splitlines() }}"
+  when: not ansible_check_mode
+
+- name: Read the J90 state to see whether the operator already confirmed once
+  ansible.builtin.slurp:
+    src: "{{ bp_join_hc_checklist_state_dir }}/J90.json"
+  register: bp_join_hc_checklist_j90
+  failed_when: false
+
+- name: Remember whether the cluster-join already finished
+  ansible.builtin.set_fact:
+    bp_join_hc_checklist_confirmed: >-
+      {{ bp_join_hc_checklist_j90.content is defined and
+         (bp_join_hc_checklist_j90.content | b64decode | from_json).status | default('') == 'done' }}
+
+- name: Tell the operator what to do next (marker for the bp_state callback)
+  ansible.builtin.debug:
+    msg: |-
+      [W7] 무엇이: H&C 등록 체크리스트를 {{ bp_join_hc_checklist_file }}에 만들었습니다.
+      다음 할 일: Service Provider에서 체크리스트대로 호스트와 컴포넌트를 등록한 뒤 'bp-cluster-join --confirm hc'를 실행하세요.
+  when: not bp_join_hc_checklist_confirmed
+
+- name: Stop here until the operator confirms (J80 and J90 run with --confirm hc)
+  ansible.builtin.meta: end_play
+  when: not bp_join_hc_checklist_confirmed

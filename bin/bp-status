@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
-"""bp-status entry point (stage 0 placeholder). Implemented in stage 1/2."""
+"""bp-status entry point: see bpdeploy/cli.py (status_main)."""
+import os
 import sys
 
-sys.stderr.write("bp-status: 아직 구현되지 않았습니다 (0단계 뼈대).\n")
-sys.exit(4)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
+
+from bpdeploy.cli import status_main  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(status_main())

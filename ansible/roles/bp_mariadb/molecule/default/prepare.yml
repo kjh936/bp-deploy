@@ -1,0 +1,28 @@
+---
+- name: Prepare
+  ansible.builtin.import_playbook: ../../../bp_identity/molecule/shared/prepare-common.yml
+  vars:
+    bp_mol_fake_services:
+      - {name: mariadb, port: 3306}
+
+- name: Install fake MariaDB tools
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Fake mariadb-install-db creates the system schema directory
+      ansible.builtin.copy:
+        dest: /usr/local/bin/mariadb-install-db
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          for a in "$@"; do case "$a" in --datadir=*) d="${a#--datadir=}";; esac; done
+          mkdir -p "$d/mysql"
+          touch "$d/mysql/user.frm"
+
+    - name: Fake mariadb-tzinfo-to-sql prints a stub
+      ansible.builtin.copy:
+        dest: /usr/local/bin/mariadb-tzinfo-to-sql
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          echo "-- fake time zone data"

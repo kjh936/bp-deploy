@@ -1,0 +1,15 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Read chrony.conf
+      ansible.builtin.slurp:
+        src: /etc/chrony.conf
+      register: bp_time_mol_chrony
+
+    - name: Check chrony.conf and the service
+      ansible.builtin.assert:
+        that:
+          - (bp_time_mol_chrony.content | b64decode) is search('server ntp1.example.test iburst')
+          - (bp_time_mol_chrony.content | b64decode) is search('server ntp2.example.test iburst')

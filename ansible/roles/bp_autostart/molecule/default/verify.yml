@@ -1,0 +1,19 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Read the autostart state
+      ansible.builtin.command: systemctl is-enabled {{ item }}  # noqa: command-instead-of-module
+      loop: [configserver, webportal, webagentdesktop, clientweb]
+      register: bp_autostart_mol_state
+      changed_when: false
+      failed_when: false
+
+    - name: Check
+      ansible.builtin.assert:
+        that:
+          - bp_autostart_mol_state.results[0].stdout == 'enabled'
+          - bp_autostart_mol_state.results[1].stdout != 'enabled'
+          - bp_autostart_mol_state.results[2].stdout != 'enabled'
+          - bp_autostart_mol_state.results[3].stdout != 'enabled'

@@ -1,0 +1,177 @@
+---
+# J40 users-auth: on the passphrase path make the Users Auth key pair and one server.pem for every node on the
+# controller and install them (replacing the F40 temporary certificate), then start users-auth on its hosts.
+- name: Make the keys and the common certificate on the controller (passphrase path)
+  delegate_to: localhost
+  run_once: true
+  when:
+    - bp_join_users_auth_need_keys or bp_join_users_auth_need_cert
+    - not ansible_check_mode
+  block:
+    - name: Create the private directory for generated keys
+      ansible.builtin.file:
+        path: "{{ bp_join_users_auth_generated_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Generate the Users Auth private key
+      ansible.builtin.command:
+        argv:
+          - "{{ bp_join_users_auth_openssl }}"
+          - genpkey
+          - -algorithm
+          - RSA
+          - -pkeyopt
+          - "rsa_keygen_bits:{{ bp_join_users_auth_rsa_bits }}"
+          - -out
+          - "{{ bp_join_users_auth_generated_dir }}/{{ bp_join_users_auth_private_name }}"
+        creates: "{{ bp_join_users_auth_generated_dir }}/{{ bp_join_users_auth_private_name }}"
+      when: bp_join_users_auth_need_keys
+
+    - name: Derive the Users Auth public key
+      ansible.builtin.command:
+        argv:
+          - "{{ bp_join_users_auth_openssl }}"
+          - pkey
+          - -in
+          - "{{ bp_join_users_auth_generated_dir }}/{{ bp_join_users_auth_private_name }}"
+          - -pubout
+          - -out
+          - "{{ bp_join_users_auth_generated_dir }}/{{ bp_join_users_auth_public_name }}"
+        creates: "{{ bp_join_users_auth_generated_dir }}/{{ bp_join_users_auth_public_name }}"
+      when: bp_join_users_auth_need_keys
+
+    - name: Generate the common server key and certificate
+      ansible.builtin.command:
+        argv:
+          - "{{ bp_join_users_auth_openssl }}"
+          - req
+          - -x509
+          - -newkey
+          - "rsa:{{ bp_join_users_auth_rsa_bits }}"
+          - -nodes
+          - -days
+          - "{{ bp_join_users_auth_cert_days }}"
+          - -subj
+          - "/CN={{ bp_public_hostname }}"
+          - -addext
+          - "subjectAltName={{ bp_join_users_auth_sans }}"
+          - -keyout
+          - "{{ bp_join_users_auth_generated_dir }}/server-1-key.pem"
+          - -out
+          - "{{ bp_join_users_auth_generated_dir }}/server-2-cert.pem"
+        creates: "{{ bp_join_users_auth_generated_dir }}/server-2-cert.pem"
+      when: bp_join_users_auth_need_cert
+
+    - name: Join key and certificate into one server.pem (key first)
+      ansible.builtin.assemble:
+        src: "{{ bp_join_users_auth_generated_dir }}"
+        dest: "{{ bp_join_users_auth_generated_dir }}/server.pem"
+        regexp: '^server-[12]-.*\.pem$'
+        mode: "0600"
+      when: bp_join_users_auth_need_cert
+
+    - name: Keep the generated private files private
+      ansible.builtin.file:
+        path: "{{ bp_join_users_auth_generated_dir }}/{{ item }}"
+        mode: "0600"
+      loop:
+        - "{{ bp_join_users_auth_private_name }}"
+        - server-1-key.pem
+      when:
+        - (item == bp_join_users_auth_private_name and bp_join_users_auth_need_keys) or
+          (item != bp_join_users_auth_private_name and bp_join_users_auth_need_cert)
+
+- name: Collect service states (to reload nginx only when it runs)
+  ansible.builtin.service_facts:
+  when:
+    - "'web' in bp_roles"
+    - bp_join_users_auth_need_cert
+    - not ansible_check_mode
+
+- name: Install the common server.pem on every node (replaces the F40 temporary certificate)
+  ansible.builtin.copy:
+    content: "{{ lookup('ansible.builtin.file', bp_join_users_auth_generated_dir ~ '/server.pem') }}"
+    dest: "{{ bp_join_users_auth_server_pem }}"
+    owner: "{{ bp_join_users_auth_owner }}"
+    group: "{{ bp_join_users_auth_group }}"
+    mode: "0600"
+  no_log: true
+  notify: Reload nginx after the common certificate changed
+  when:
+    - bp_join_users_auth_need_cert
+    - not ansible_check_mode
+
+- name: Install the Users Auth private key on the users-auth hosts
+  ansible.builtin.copy:
+    content: "{{ lookup('ansible.builtin.file', bp_join_users_auth_generated_dir ~ '/' ~ bp_join_users_auth_private_name) }}"
+    dest: "{{ bp_join_users_auth_key_dir }}/{{ bp_join_users_auth_private_name }}"
+    owner: "{{ bp_join_users_auth_owner }}"
+    group: "{{ bp_join_users_auth_group }}"
+    mode: "0600"
+  no_log: true
+  when:
+    - "'users-auth' in bp_roles"
+    - bp_join_users_auth_need_keys
+    - not ansible_check_mode
+
+- name: Install the Users Auth public key on the users-auth hosts
+  ansible.builtin.copy:
+    content: "{{ lookup('ansible.builtin.file', bp_join_users_auth_generated_dir ~ '/' ~ bp_join_users_auth_public_name) }}"
+    dest: "{{ bp_join_users_auth_key_dir }}/{{ bp_join_users_auth_public_name }}"
+    owner: "{{ bp_join_users_auth_owner }}"
+    group: "{{ bp_join_users_auth_group }}"
+    mode: "0600"
+  no_log: true
+  when:
+    - "'users-auth' in bp_roles"
+    - bp_join_users_auth_need_keys
+    - not ansible_check_mode
+
+- name: Enable and start users-auth on its hosts
+  ansible.builtin.systemd:
+    name: "{{ bp_join_users_auth_unit }}"
+    enabled: true
+    state: started
+  when: "'users-auth' in bp_roles"
+
+- name: Wait for the Users Auth port
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: "{{ bp_join_users_auth_port }}"
+    sleep: "{{ bp_join_users_auth_port_wait.delay }}"
+    timeout: "{{ bp_join_users_auth_port_wait.timeout }}"
+  when:
+    - "'users-auth' in bp_roles"
+    - not ansible_check_mode
+
+- name: Look for errors in the users-auth journal
+  ansible.builtin.command:
+    argv:
+      - "{{ bp_join_users_auth_journalctl }}"
+      - -u
+      - "{{ bp_join_users_auth_unit }}"
+      - -b
+      - -p
+      - err
+      - -n
+      - "20"
+      - --no-pager
+      - -q
+  register: bp_join_users_auth_errors
+  changed_when: false
+  failed_when: false
+  when:
+    - "'users-auth' in bp_roles"
+    - not ansible_check_mode
+
+- name: Stop when users-auth logged errors
+  ansible.builtin.fail:
+    msg: |-
+      [E4] 무엇이: {{ inventory_hostname }}의 users-auth 로그에 오류가 있습니다.
+      왜: {{ (bp_join_users_auth_errors.stdout_lines | default([''])) | first }}
+      다음 할 일: 'journalctl -u {{ bp_join_users_auth_unit }}'로 원인을 확인한 뒤 'bp-cluster-join --from J40'을 실행하세요.
+  when:
+    - "'users-auth' in bp_roles"
+    - not ansible_check_mode
+    - bp_join_users_auth_errors.stdout | default('') | length > 0

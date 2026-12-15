@@ -1,0 +1,6 @@
+---
+- name: Converge on the passphrase path (no key pair in the secrets)
+  hosts: all
+  gather_facts: false
+  roles:
+    - role: bp_users_auth

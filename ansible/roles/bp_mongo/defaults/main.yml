@@ -1,3 +1,16 @@
 ---
-# F50 bp_mongo defaults. Put [추정] values here so they can change without code edits.
-{}
+# F50 bp_mongo defaults. Source: design F50, catalog/roles.yaml mongo.
+bp_mongo_catalog_file: "{{ (bp_catalog_dir | default('/opt/bp-deploy/catalog')) ~ '/roles.yaml' }}"
+bp_mongo_catalog: "{{ lookup('ansible.builtin.file', bp_mongo_catalog_file) | from_yaml }}"
+bp_mongo_service: "{{ bp_mongo_catalog.roles.mongo.services[0] }}"
+bp_mongo_port: "{{ bp_mongo_catalog.roles.mongo.wait_ports[0] }}"
+bp_mongo_dbpath: "{{ bp_mongo_catalog.data_paths.mongo }}"
+bp_mongo_port_wait: "{{ bp_mongo_catalog.port_wait }}"
+bp_mongo_conf: "{{ bp_mongo_catalog.roles.mongo.configs[0] }}"
+bp_mongo_user: mongod
+bp_mongo_logdir: /var/log/mongodb
+bp_mongo_logfile: "{{ bp_mongo_logdir }}/mongod.log"
+# [추정] keyfile location (used only when mongo auth is on).
+bp_mongo_keyfile: /etc/mongod.keyfile
+bp_mongo_auth: "{{ (bp_options.mongo_auth | default(false) | bool) or (bp_secrets.mongo.auth_enabled | default(false) | bool) }}"
+bp_mongo_bind_ip: 0.0.0.0

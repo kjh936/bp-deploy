@@ -1,4 +1,107 @@
 ---
-# F55 bp_redis: tasks are implemented in stage 2 (ansible-firstboot).
-# Variables: docs/contracts/inventory.md
-[]
+# F55 redis / sentinel: conf and acl are created once; later runs only compare and set values with redis-cli.
+- name: Create the Redis directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ bp_redis_system_user }}"
+    group: "{{ bp_redis_system_user }}"
+    mode: "0750"
+  loop:
+    - "{{ bp_redis_conf_dir }}"
+    - "{{ bp_redis_data_dir }}"
+    - "{{ bp_redis_log_dir }}"
+  tags: [F55]
+
+- name: Create the marker directory
+  ansible.builtin.file:
+    path: "{{ bp_redis_marker_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [F55]
+
+- name: Forget files found by an earlier run of this role
+  ansible.builtin.set_fact:
+    bp_redis_existing: []
+  tags: [F55]
+
+- name: Create missing configuration files
+  ansible.builtin.include_tasks: file.yml
+  loop: "{{ bp_redis_files }}"
+  loop_control:
+    loop_var: bp_redis_file
+    label: "{{ bp_redis_file.name }}"
+  tags: [F55]
+
+- name: Apply new files before the first start
+  ansible.builtin.meta: flush_handlers
+  tags: [F55]
+
+- name: Enable and start the Redis services
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop: "{{ bp_redis_files | map(attribute='service') | unique | list }}"
+  tags: [F55]
+
+- name: Wait for the ports
+  ansible.builtin.wait_for:
+    port: "{{ item }}"
+    sleep: "{{ bp_redis_port_wait.delay }}"
+    timeout: "{{ bp_redis_port_wait.timeout }}"
+  loop: "{{ bp_redis_files | map(attribute='port') | unique | list }}"
+  tags: [F55]
+
+- name: Compare and set the Redis values of an existing redis.conf
+  ansible.builtin.include_tasks: enforce_redis.yml
+  when:
+    - "'redis.conf' in (bp_redis_existing | default([]))"
+  tags: [F55]
+
+- name: Compare and set the Sentinel values of an existing sentinel.conf
+  ansible.builtin.include_tasks: enforce_sentinel.yml
+  when:
+    - "'sentinel.conf' in (bp_redis_existing | default([]))"
+  tags: [F55]
+
+- name: Ping Redis with both accounts
+  ansible.builtin.command:
+    argv: "{{ [bp_redis_cli, '--user', item.user, '-p', bp_redis_port | string, '--no-auth-warning', 'PING'] }}"
+  environment:
+    REDISCLI_AUTH: "{{ item.password }}"
+  loop:
+    - {user: "{{ bp_secrets.redis.username }}", password: "{{ bp_secrets.redis.password }}"}
+    - {user: "{{ bp_secrets.redis.admin_username }}", password: "{{ bp_secrets.redis.admin_password }}"}
+  register: bp_redis_ping
+  changed_when: false
+  failed_when: false
+  no_log: true
+  when: "'redis' in bp_roles"
+  tags: [F55]
+
+- name: Ping Sentinel with the admin account
+  ansible.builtin.command:
+    argv: "{{ bp_redis_sentinel_cli + ['PING'] }}"
+  environment:
+    REDISCLI_AUTH: "{{ bp_secrets.redis.admin_password }}"
+  register: bp_redis_sentinel_ping
+  changed_when: false
+  failed_when: false
+  no_log: true
+  when: "'sentinel' in bp_roles"
+  tags: [F55]
+
+- name: Check the local PING answers
+  ansible.builtin.assert:
+    that:
+      - (bp_redis_ping.results | default([]) | rejectattr('stdout', 'equalto', 'PONG') | list | length) == 0
+      - (bp_redis_sentinel_ping.stdout | default('PONG')) == 'PONG'
+    quiet: true
+    fail_msg: |-
+      무엇이: Redis 또는 Sentinel이 로컬 PING에 PONG으로 답하지 않았습니다.
+      왜: 서비스가 뜨지 않았거나 ACL 계정의 비밀번호가 redis.acl과 다릅니다.
+      다음 할 일: 'journalctl -u {{ bp_redis_service }}'와 {{ bp_redis_conf_dir }}/redis.acl을 확인한 뒤 'bp-firstboot --rerun F55'를 실행하세요.
+  tags: [F55]

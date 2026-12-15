@@ -1,3 +1,13 @@
 ---
-# F80 bp_dbcreate defaults. Put [추정] values here so they can change without code edits.
-{}
+# F80 bp_dbcreate defaults. Source: design F80 and "멱등성" (irreversible step), docs/contracts/exit-codes.md.
+bp_dbcreate_catalog_file: "{{ (bp_catalog_dir | default('/opt/bp-deploy/catalog')) ~ '/roles.yaml' }}"
+bp_dbcreate_catalog: "{{ lookup('ansible.builtin.file', bp_dbcreate_catalog_file) | from_yaml }}"
+bp_dbcreate_script: /usr/lib/servicepattern/setup/dbCreate.sh
+bp_dbcreate_db: sp_config
+bp_dbcreate_socket: "{{ bp_dbcreate_catalog.data_paths.mysql }}/mysql.sock"
+bp_dbcreate_marker: /var/lib/bp-deploy/markers/F80.done
+# TODO(BP 확인) OI-05: whether dbCreate.sh runs without a dialog and which arguments or stdin it needs. [추정] none.
+bp_dbcreate_args: []
+bp_dbcreate_stdin: ""
+bp_dbcreate_timeout: 1800
+bp_dbcreate_step: F80

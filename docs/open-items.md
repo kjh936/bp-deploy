@@ -50,5 +50,19 @@
 - [ ] OI-29 노드 이름 속성 `bp.node_name`(OVF 속성 표) vs `bp.hostname`(템플릿 사용자 지정 표) 통일 (D-25)
 - [ ] OI-30 서드파티 저장소 baseurl·패키지 이름, 봉인 때 되돌릴 BP 설정 파일 목록 (`bp_image_thirdparty`, `bp_image_seal` defaults, [추정])
 - [ ] OI-31 `Property`의 `ovf:configuration`(공백 구분)을 vCenter가 지키는지, `ValueMap`(시간대), `MinLen`, `uint8` 범위 표시 (T-12)
-- [ ] OI-32 `systemd/bp-firstboot.service`가 아직 없음 — 2단계 firstboot에서 만들어야 B50이 통과
+- [x] OI-32 `systemd/bp-firstboot.service`가 아직 없음 — 2단계 firstboot에서 만들어야 B50이 통과 (2단계 input에서 해결)
 - [ ] OI-33 vCenter가 고른 배포 옵션(configuration)의 속성만 ovfEnv에 넣는지, 숨김 속성 `bp.option.<topology>.<slot>`으로 슬롯을 알 수 있는지 (D-31, T-12)
+- [ ] OI-34 single `--local`에 J20(Mongo 단일 멤버 rs.initiate)을 넣은 것(D-42)과 seed ISO `site-passphrase` 파일(D-43)을 설계서에 반영할지 — 사람 확인
+- [ ] OI-35 deploy_ssh 키 `from=` 제한 정책(D-44): 현장 보안 정책상 필요하면 설치 PC 대역을 응답 파일로 받는 필드가 필요
+- [ ] OI-36 cfgserver.cfg, Configuration.cfg, users-auth.cfg, webservers.cfg의 실제 키 이름·줄 형식(`bp_config_keys`, `bp_users_auth_keys`, `bp_config_webservers` [추정])
+- [ ] OI-37 MariaDB 계정 권한(`bp_mariadb_users`), server.cnf 기타 옵션, `dbCreate.sh` 인자·stdin·실행 시간(OI-05와 연결)
+- [ ] OI-38 Redis ACL 규칙과 masteruser·auth-user·sentinel-user 계정 선택, `SENTINEL CONFIG GET/SET`이 대상 Redis 버전에 있는지
+- [ ] OI-39 nginx upstream 이름·포트 대응, users-auth 경로, Users Auth 키 디렉터리·파일 이름(기본 `/usr/lib/servicepattern/conf` [추정])
+- [ ] OI-40 `sp_servers.sh` 실제 경로, J10 `data_availability` UPDATE SQL 원문, H&C 컴포넌트 표시 이름(`Config Server`, `Portal Web Server`)
+- [ ] OI-41 `bp-deploy purge-secrets`(3단계)가 `/var/lib/bp-deploy/generated/`도 지우게 할 것(D-49)
+- [ ] OI-42 Mongo 계정: 계약에는 `mongo.password` 하나뿐이라 bpadmin(root)·super(clusterMonitor)·앱 계정이 같은 비밀번호 — 계정별 비밀번호가 필요한지
+- [ ] OI-43 InfluxDB를 켤 때 backup 포트 8088을 끄는 설정 키(F70 주변, 미구현)
+- [ ] OI-44 "실패한 VM만 다시 만들기"로 같은 IP에 VM을 다시 만들면 컨트롤러 known_hosts 때문에 J00이 실패 — 3단계 정리 기능에서 해당 항목 삭제 절차 필요
+- [ ] OI-45 add-node.yml(3단계)에 증설 대상 노드 목록 변수(`bp_add_nodes` 등)가 계약에 없음
+- [ ] OI-46 도구 자체 경로·이름(`/var/lib/bp-deploy/markers`, `/var/lib/bp-deploy/generated`, `virt-install --os-variant generic`)을 설계서에 적을지
+- [ ] OI-47 배포 관리자가 KVM seed ISO(암호문구 평문 `site-passphrase` 포함, D-43)를 cluster-join(J90) 뒤 자동으로 분리·삭제하지 않음 — 3단계 정리 기능에서 구현. 그전까지 T-06 절차의 수동 분리·삭제

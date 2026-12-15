@@ -1,0 +1,12 @@
+---
+- name: Converge a web and vrrp host
+  hosts: all
+  gather_facts: true
+  roles:
+    - role: bp_web
+      vars:
+        bp_roles: [base, web, vrrp, users-auth]  # noqa: var-naming[no-role-prefix]
+        bp_vip: {address: 10.0.6.100, virtual_router_id: 51}  # noqa: var-naming[no-role-prefix]
+        vrrp_priority: 150  # noqa: var-naming[no-role-prefix]
+        bp_web_hosts: [bp-node1, bp-node2]
+        bp_users_auth_hosts: [bp-node1, bp-node2]  # noqa: var-naming[no-role-prefix]

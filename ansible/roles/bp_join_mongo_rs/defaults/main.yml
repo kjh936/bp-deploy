@@ -1,0 +1,24 @@
+---
+# J20 bp_join_mongo_rs defaults (design J20, "재시도와 대기": rs.status() 5 s apart, 120 s at most).
+bp_join_mongo_rs_catalog_dir: "{{ bp_catalog_dir | default(playbook_dir ~ '/../../catalog') }}"
+bp_join_mongo_rs_catalog: "{{ lookup('ansible.builtin.file', bp_join_mongo_rs_catalog_dir ~ '/roles.yaml') | from_yaml }}"
+bp_join_mongo_rs_port: "{{ bp_join_mongo_rs_catalog.roles.mongo.wait_ports[0] }}"
+bp_join_mongo_rs_login_host: localhost
+bp_join_mongo_rs_mongosh: mongosh
+# rs.status() convergence: 25 polls, 5 s apart.
+bp_join_mongo_rs_status_poll: 25
+bp_join_mongo_rs_status_interval: 5
+# Users created with the localhost exception when mongo.auth_enabled (design J20).
+# TODO(BP 확인) The contract has one mongo password (bp_secrets.mongo.password) and a user name (default dbuser);
+# bpadmin(root) and super(clusterMonitor) use that same password until BP/lead decide otherwise (docs/open-items.md).
+bp_join_mongo_rs_admin_user: bpadmin
+bp_join_mongo_rs_monitor_user: super
+bp_join_mongo_rs_admin_roles:
+  - {db: admin, role: root}
+bp_join_mongo_rs_monitor_roles:
+  - {db: admin, role: clusterMonitor}
+# Members as host:port, first member = rs.initiate() target.
+bp_join_mongo_rs_members: "{{ bp_mongo.members | map('regex_replace', '$', ':' ~ bp_join_mongo_rs_port) | list }}"
+bp_join_mongo_rs_arbiter: "{{ (bp_mongo.arbiter ~ ':' ~ bp_join_mongo_rs_port) if bp_mongo.arbiter is string else '' }}"
+bp_join_mongo_rs_expected: "{{ bp_mongo.members | length + (1 if bp_mongo.arbiter is string else 0) }}"
+bp_join_mongo_rs_auth: "{{ bp_options.mongo_auth | default(false) | bool }}"

@@ -1,0 +1,15 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Read elasticsearch.yml
+      ansible.builtin.slurp:
+        src: /etc/elasticsearch/elasticsearch.yml
+      register: bp_elastic_mol_yml
+
+    - name: Check
+      ansible.builtin.assert:
+        that:
+          - (bp_elastic_mol_yml.content | b64decode) is search('node.name. bp-node1')
+          - (bp_elastic_mol_yml.content | b64decode) is search('network.host. 10.0.6.11')

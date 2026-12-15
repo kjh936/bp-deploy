@@ -1,3 +1,3 @@
 ---
-# F25 bp_tuning handlers (stage 2).
+# F25 bp_tuning has no handlers: parameters are applied in the task loop.
 []

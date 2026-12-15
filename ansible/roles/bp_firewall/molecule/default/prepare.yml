@@ -1,0 +1,33 @@
+---
+- name: Prepare
+  ansible.builtin.import_playbook: ../../../bp_identity/molecule/shared/prepare-common.yml
+
+- name: Install the fake iptables
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Copy the stub under both names
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../../bp_identity/molecule/shared/files/fake-iptables.py"
+        dest: "/usr/local/bin/{{ item }}"
+        mode: "0755"
+      loop: [iptables, iptables-restore]
+
+    - name: Create the iptables unit like iptables-services
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/iptables.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Molecule fake iptables service
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/usr/local/bin/iptables-restore /etc/sysconfig/iptables
+          ExecReload=/usr/local/bin/iptables-restore /etc/sysconfig/iptables
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true

@@ -1,0 +1,16 @@
+---
+- name: Prepare
+  ansible.builtin.import_playbook: ../../../bp_identity/molecule/shared/prepare-common.yml
+  vars:
+    bp_mol_fake_services:
+      - {name: chronyd}
+
+- name: Install the fake chronyc
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Copy the stub
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../../bp_identity/molecule/shared/files/fake-chronyc.sh"
+        dest: /usr/local/bin/chronyc
+        mode: "0755"

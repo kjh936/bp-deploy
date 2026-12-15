@@ -1,0 +1,24 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Read mongod.conf
+      ansible.builtin.slurp:
+        src: /etc/mongod.conf
+      register: bp_mongo_mol_conf
+
+    - name: Look at the keyfile
+      ansible.builtin.stat:
+        path: /etc/mongod.keyfile
+      register: bp_mongo_mol_key
+
+    - name: Check
+      ansible.builtin.assert:
+        that:
+          - (bp_mongo_mol_conf.content | b64decode) is search('replSetName. rs0')
+          - (bp_mongo_mol_conf.content | b64decode) is search('bindIp. 0.0.0.0')
+          - (bp_mongo_mol_conf.content | b64decode) is search('dbPath. /var/lib/mongo')
+          - (bp_mongo_mol_conf.content | b64decode) is search('keyFile. /etc/mongod.keyfile')
+          - bp_mongo_mol_key.stat.mode == '0400'
+          - bp_mongo_mol_key.stat.pw_name == 'mongod'

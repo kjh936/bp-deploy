@@ -1,0 +1,41 @@
+---
+dependency:
+  name: galaxy
+  enabled: false
+driver:
+  name: docker
+platforms:
+  - name: bp-node1
+    hostname: bp-node1
+    groups:
+      - bp_self
+    image: oraclelinux:9
+    pull: false
+    pre_build_image: true
+    # No privileged mode (qa M1): privileged + systemd-timedated moved the host clock.
+    # SYS_TIME is not in Docker's default capability set and is never added here.
+    capabilities:
+      - SYS_ADMIN
+    security_opts:
+      - apparmor=unconfined
+    tmpfs:
+      - /run
+      - /tmp
+    cgroupns_mode: host
+    command: /sbin/init
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+provisioner:
+  name: ansible
+  env:
+    ANSIBLE_ROLES_PATH: ${MOLECULE_PROJECT_DIRECTORY}/..
+  config_options:
+    defaults:
+      interpreter_python: auto_silent
+      deprecation_warnings: false
+  inventory:
+    links:
+      group_vars: ../../../bp_identity/molecule/shared/site_inputs
+      host_vars: ../../../bp_identity/molecule/shared/node_inputs
+verifier:
+  name: ansible

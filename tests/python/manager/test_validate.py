@@ -114,12 +114,13 @@ def test_unreachable_hypervisor_is_not_enough_not_crash(client, project, farm, f
     assert body["resources"][0]["enough"] is False and body["can_deploy"] is False
 
 
-def test_deploy_when_allowed_is_stub(client, project, fake_validator):
+def test_deploy_needs_placement_and_image_even_when_review_passes(client, project, fake_validator):
     ha_client(client)
     fp = client.post("/api/hypervisors/kvm-01/test").json()["fingerprint"]
     client.post("/api/hypervisors/kvm-01/trust", json={"fingerprint": fp})
     client.put("/api/session/passphrase", json={"passphrase": PASSPHRASE, "confirm": PASSPHRASE})
-    assert client.post("/api/deploy").status_code == 501
+    r = client.post("/api/deploy")
+    assert r.status_code == 422 and r.json()["error"]["code"] == "no_placement"
 
 
 # ---- adapter against the real bpdeploy.validate ----------------------------------------------

@@ -325,3 +325,31 @@ def test_seal_cache_clean_reports_change_only_when_files_were_removed() -> None:
     tasks = tasks_of(ROOT / "ansible/roles/bp_image_seal/tasks/main.yml")
     task = next(t for t in tasks if t["name"] == "Clean the package cache")
     assert task["changed_when"] != "true" and "removed" in task["changed_when"]
+
+
+def test_packer_verifies_and_packs_collection_bundle() -> None:
+    text = (ROOT / "packaging/packer/bp-ol9.pkr.hcl").read_text(encoding="utf-8")
+    assert "tools/bundle-collections.sh verify" in text
+    assert "ansible/collections/ansible_collections" in text
+    assert text.index("bundle-collections.sh verify") < text.index("git ls-files -z")
+    assert "bundle-collections.sh download" in text  # Korean hint names the next step
+    assert "':!ansible/roles/*/molecule'" in text
+    assert (ROOT / "tools/bundle-collections.sh").is_file()
+
+
+def test_b50_checks_pinned_collections_and_syntax() -> None:
+    path = ROOT / "ansible/roles/bp_image_bp/tasks/main.yml"
+    text = path.read_text(encoding="utf-8")
+    assert "MANIFEST.json" in text and "collection_info.version" in text
+    assert "requirements.yml" in text
+    tasks = {t["name"]: t for t in tasks_of(path)}
+    syntax = tasks["Check playbook syntax inside the image"]
+    assert syntax["changed_when"] is False
+    assert syntax["environment"]["ANSIBLE_CONFIG"].endswith("/ansible/ansible.cfg")
+    assert "--syntax-check" in syntax["ansible.builtin.command"]
+    defaults = yaml.safe_load((ROOT / "ansible/roles/bp_image_bp/defaults/main.yml").read_text(encoding="utf-8"))
+    assert defaults["bp_image_bp_syntax_playbooks"] == ["firstboot.yml", "cluster-join.yml"]
+    for name in ("firstboot.yml", "cluster-join.yml"):
+        assert (PLAYBOOKS / name).is_file()
+    pins = yaml.safe_load((ROOT / "ansible/collections/requirements.yml").read_text(encoding="utf-8"))["collections"]
+    assert {p["name"] for p in pins} == {"ansible.posix", "community.general", "community.mysql", "community.mongodb"}

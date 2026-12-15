@@ -3,17 +3,40 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from .errors import ManagerError, no_project
 from .hypervisor import default_factory
 from .hypervisor.base import Hypervisor, HypervisorConfig, HypervisorFactory
 from .jobs import JobStore
 from .project import Project, save
+from .sshconn import SshConn
+
+VmConnect = Callable[[str, str], SshConn]  # (ip, deploy_ssh private key PEM) -> logged-in session
+
+
+def default_vm_connect(ip: str, key_pem: str) -> SshConn:
+    """Public-key login as root with the deploy_ssh key derived from the site passphrase.
+
+    The VM host key is not pinned: key authentication sends nothing a fake server could reuse,
+    and VM host keys are created during first boot.
+    """
+    from .sshconn import ParamikoConn
+
+    return ParamikoConn(ip, 22, "root", key_pem=key_pem, timeout=5.0)
 
 
 class AppState:
-    def __init__(self, token: str, port: int, log_dir: Path, factory: HypervisorFactory | None = None) -> None:
+    def __init__(
+        self,
+        token: str,
+        port: int,
+        log_dir: Path,
+        factory: HypervisorFactory | None = None,
+        vm_connect: VmConnect | None = None,
+    ) -> None:
         self.token = token
         self.port = port
         self.log_dir = log_dir
@@ -24,6 +47,13 @@ class AppState:
         self.passphrase: str | None = None  # site passphrase (memory only)
         self._master: tuple[str, str, bytes] | None = None  # (site name, passphrase, key); memory only
         self.seen_fingerprints: dict[str, str] = {}  # hypervisor id -> last fingerprint from test
+        self.vm_connect: VmConnect = vm_connect or default_vm_connect
+        self.join_poll_interval = 5.0  # single: seconds between bp-status reads while watching the join
+        self.join_watch_timeout = 7200.0
+        self.status_ttl = 2.0  # seconds a VM status stays cached (the screen polls every 2 s)
+        self.deploy_runtime: dict[str, dict[str, Any]] = {}  # slot -> {"stage", "error"} of this run
+        self.status_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+        self.cleanup_previews: dict[str, list[dict[str, Any]]] = {}  # confirm_id -> resources shown to the person
         self.lock = threading.RLock()
         self.shutdown_requested = False
         self.jobs = JobStore(lambda: self.project_path.parent if self.project_path else None, self.secret_values)
@@ -66,6 +96,9 @@ class AppState:
         self.project, self.project_path = project, path
         self.hv_passwords.clear()
         self.seen_fingerprints.clear()
+        self.deploy_runtime.clear()
+        self.status_cache.clear()
+        self.cleanup_previews.clear()
         self.clear_passphrase()
 
     def hypervisor(self, hv_id: str) -> Hypervisor:

@@ -1,3 +1,20 @@
 ---
-# F60 bp_users_auth defaults. Put [추정] values here so they can change without code edits.
-{}
+# F60 bp_users_auth defaults. Source: design F60, catalog/roles.yaml users-auth.
+bp_users_auth_catalog_file: "{{ (bp_catalog_dir | default('/opt/bp-deploy/catalog')) ~ '/roles.yaml' }}"
+bp_users_auth_catalog: "{{ lookup('ansible.builtin.file', bp_users_auth_catalog_file) | from_yaml }}"
+bp_users_auth_port: "{{ bp_users_auth_catalog.roles['users-auth'].port }}"
+bp_users_auth_cfg: "{{ bp_users_auth_catalog.roles['users-auth'].configs[0] }}"
+bp_users_auth_owner: spuser
+bp_users_auth_group: spuser
+bp_users_auth_cfg_mode: "0640"
+bp_users_auth_key_mode: "0600"
+# TODO(BP 확인) [추정] the design gives only the file names auth-private.pem and auth-public.pem, not the directory.
+bp_users_auth_key_dir: "{{ bp_users_auth_cfg | dirname }}"
+bp_users_auth_private_key: "{{ bp_users_auth_key_dir }}/auth-private.pem"
+bp_users_auth_public_key: "{{ bp_users_auth_key_dir }}/auth-public.pem"
+# TODO(BP 확인) [추정] key names of users-auth.cfg (design: port 45390, enc_key, key paths).
+bp_users_auth_keys:
+  port: port
+  enc_key: enc_key
+  private_key: private_key_path
+  public_key: public_key_path

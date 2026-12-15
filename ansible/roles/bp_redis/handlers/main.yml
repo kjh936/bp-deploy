@@ -1,3 +1,10 @@
 ---
-# F55 bp_redis handlers (stage 2).
-[]
+- name: Restart redis
+  ansible.builtin.systemd:
+    name: "{{ bp_redis_service }}"
+    state: restarted
+
+- name: Restart redis-sentinel
+  ansible.builtin.systemd:
+    name: "{{ bp_redis_sentinel_service }}"
+    state: restarted

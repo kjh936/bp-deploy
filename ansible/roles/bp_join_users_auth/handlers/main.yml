@@ -1,0 +1,9 @@
+---
+# A running nginx reloads the new common certificate. Before J60 nginx is not running yet and picks it up at its first start.
+- name: Reload nginx after the common certificate changed
+  ansible.builtin.systemd:
+    name: "{{ bp_join_users_auth_nginx_unit }}"
+    state: reloaded
+  when:
+    - "'web' in bp_roles"
+    - ansible_facts.services[bp_join_users_auth_nginx_unit ~ '.service'].state | default('') == 'running'

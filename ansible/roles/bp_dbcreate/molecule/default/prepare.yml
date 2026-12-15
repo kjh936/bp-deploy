@@ -1,0 +1,36 @@
+---
+- name: Prepare
+  ansible.builtin.import_playbook: ../../../bp_identity/molecule/shared/prepare-common.yml
+
+- name: Install a fake dbCreate.sh and a MariaDB whose root password is already set
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Create the setup directory
+      ansible.builtin.file:
+        path: /usr/lib/servicepattern/setup
+        state: directory
+        mode: "0755"
+
+    - name: Fake dbCreate.sh creates the tables in the fake database and counts its runs
+      ansible.builtin.copy:
+        dest: /usr/lib/servicepattern/setup/dbCreate.sh
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          echo run >> /var/lib/fake-dbcreate.log
+          python3 - <<'PY'
+          import json
+          p = "/var/lib/fake-mysql.json"
+          state = json.load(open(p))
+          state["sp_tables"] = 40
+          json.dump(state, open(p, "w"))
+          PY
+
+    - name: Fake MariaDB state with the root password from the secrets
+      ansible.builtin.copy:
+        dest: /var/lib/fake-mysql.json
+        mode: "0600"
+        content: >-
+          {{ {'users': {'root': {'password': bp_secrets.mariadb.root_password, 'priv': ''}}, 'dbs': ['mysql'], 'tz': 600} | to_json }}
+      no_log: true

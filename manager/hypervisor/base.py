@@ -94,6 +94,10 @@ class Hypervisor(ABC):
     def upload_image(self, local_path: str, target: str, sha256: str, progress: ProgressFn) -> CreatedResource:
         """Upload once and verify the SHA-256. Returns the resource for the ledger."""
 
+    def image_location(self, target: str, sha256: str) -> str:
+        """Reference passed to create_vm as VmSpec.image_ref (a path for KVM). Optional override."""
+        return f"{target}/{sha256}"
+
     @abstractmethod
     def create_vm(self, spec: VmSpec, on_created: Callable[[CreatedResource], None]) -> str:
         """Create disks and the VM and return the VM ref.
@@ -101,6 +105,14 @@ class Hypervisor(ABC):
         on_created is called for every resource right after it exists so the caller can keep
         the ledger current (the caller writes state "creating" before and "created" after).
         """
+
+    def planned_resources(self, spec: VmSpec) -> list[CreatedResource]:
+        """What create_vm will make, with ref known in advance (disk and ISO paths; "" for the VM itself).
+
+        The caller writes these to the ledger as "creating" BEFORE create_vm (state.md section 6).
+        TODO(lead): optional method added in stage 2 (not in the stage 1 abstract class).
+        """
+        return []
 
     @abstractmethod
     def power_on(self, ref: str) -> None: ...

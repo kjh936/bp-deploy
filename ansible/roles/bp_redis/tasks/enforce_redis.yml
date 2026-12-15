@@ -1,0 +1,45 @@
+---
+# redis.conf exists: compare the values with CONFIG GET, fix with CONFIG SET, persist with CONFIG REWRITE.
+- name: Read the current values
+  ansible.builtin.command:
+    argv: "{{ bp_redis_server_cli + ['CONFIG', 'GET', item.key | string] }}"
+  environment:
+    REDISCLI_AUTH: "{{ bp_secrets.redis.admin_password }}"
+  loop: "{{ bp_redis_wanted | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: bp_redis_current
+  changed_when: false
+  no_log: true
+  vars:
+    bp_redis_wanted:
+      masteruser: "{{ bp_redis_replication_user }}"
+      masterauth: "{{ bp_redis_replication_password }}"
+      replica-announce-ip: "{{ bp_node_name }}"
+  tags: [F55]
+
+- name: Set the values that differ
+  ansible.builtin.command:
+    argv: "{{ bp_redis_server_cli + ['-x', 'CONFIG', 'SET', item.item.key | string] }}"
+    stdin: "{{ item.item.value | string }}"
+    stdin_add_newline: false
+  environment:
+    REDISCLI_AUTH: "{{ bp_secrets.redis.admin_password }}"
+  loop: "{{ bp_redis_current.results }}"
+  loop_control:
+    label: "{{ item.item.key }}"
+  register: bp_redis_set
+  changed_when: true
+  no_log: true
+  when: (item.stdout_lines[1] | default('')) != item.item.value
+  tags: [F55]
+
+- name: Persist the changed values
+  ansible.builtin.command:
+    argv: "{{ bp_redis_server_cli + ['CONFIG', 'REWRITE'] }}"
+  environment:
+    REDISCLI_AUTH: "{{ bp_secrets.redis.admin_password }}"
+  changed_when: true
+  no_log: true
+  when: bp_redis_set is changed  # noqa: no-handler
+  tags: [F55]
