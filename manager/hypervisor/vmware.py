@@ -632,6 +632,20 @@ class VmwareHypervisor(Hypervisor):
                 return v
         return None
 
+    def detach_seed_iso(self, vm_ref: str, iso_ref: str) -> None:
+        """Point the CD-ROM back at a client device so the ISO file on the datastore is no longer in use."""
+        with self._api("seed ISO 분리"):
+            vm = self._vm_by_ref(vm_ref)
+            if vm is None:
+                return
+            path = iso_ref.partition("|")[2]
+            for d in vm.config.hardware.device:
+                if isinstance(d, vim.vm.device.VirtualCdrom) and getattr(d.backing, "fileName", None) == path:
+                    d.backing = vim.vm.device.VirtualCdrom.RemotePassthroughBackingInfo(deviceName="", exclusive=False)
+                    d.connectable = vim.vm.device.VirtualDevice.ConnectInfo(startConnected=False, connected=False, allowGuestControl=True)
+                    change = vim.vm.device.VirtualDeviceSpec(operation=vim.vm.device.VirtualDeviceSpec.Operation.edit, device=d)
+                    self._wait_task(vm.ReconfigVM_Task(spec=vim.vm.ConfigSpec(deviceChange=[change])), "seed ISO 분리")
+
     def power_on(self, ref: str) -> None:
         with self._api("전원 켜기"):
             vm = self._vm_by_ref(ref)

@@ -4,6 +4,8 @@
 - 이어서 하기            -> DeployService.retry()           (nothing is deleted)
 - 실패한 VM만 다시 만들기 -> preview(mode="recreate_vm") + run(), then POST /api/deploy again
 - 이번 배포 전체 정리     -> preview(mode="all") + run()
+- seed ISO 분리·삭제      -> preview(mode="seed_iso") + run(): after cluster-join the seed ISOs (they may hold the site
+                              passphrase, D-43) are ejected from the VMs and deleted. The VMs themselves are not touched.
 
 Rules (CLAUDE.md rule 7, T-23):
 - Nothing is deleted without a preview that the person saw and confirmed (confirm_id from preview()).
@@ -24,7 +26,7 @@ from .ledger import Ledger
 from .state import AppState
 
 LIVE = ("creating", "created", "delete_failed")
-MODES = ("recreate_vm", "all")
+MODES = ("recreate_vm", "all", "seed_iso")
 # Delete in this order: rules and VMs first (they use the rest), the uploaded image last.
 ORDER = {"drs_rule": 0, "vm": 1, "seed_iso": 2, "disk": 3, "image": 4}
 BUSY_KINDS = ("deploy", "vm_retry", "cluster_join", "hc_confirm", "cleanup", "add_node")
@@ -39,7 +41,12 @@ def _need_ledger(ledger: Ledger) -> dict[str, Any]:
 
 def _check_mode(mode: str, data: dict[str, Any]) -> None:
     if mode not in MODES:
-        raise ManagerError(400, "bad_mode", "정리 방식이 올바르지 않습니다.", "recreate_vm 또는 all 중에서 고르세요.")
+        raise ManagerError(400, "bad_mode", "정리 방식이 올바르지 않습니다.", "recreate_vm, all, seed_iso 중에서 고르세요.")
+    if mode == "seed_iso" and not data.get("cluster_join_started"):
+        raise ManagerError(
+            409, "join_not_done", "클러스터 구성이 끝나기 전에는 seed ISO를 지울 수 없습니다.",
+            "11, 12단계를 마친 뒤(H&C 등록 완료) 다시 시도하세요.",
+        )  # fmt: skip
     if mode == "all" and data.get("cluster_join_started"):
         raise ManagerError(
             409, "cluster_join_started", "클러스터 구성이 시작되어 전체 정리를 할 수 없습니다.",
@@ -52,12 +59,14 @@ def preview(state: AppState, ledger: Ledger, mode: str, slot: str | None) -> dic
     data = _need_ledger(ledger)
     _check_mode(mode, data)
     live = [r for r in data["resources"] if r.get("state") in LIVE]
+    if mode == "seed_iso":
+        live = [r for r in live if r["kind"] == "seed_iso"]
     if mode == "recreate_vm":
         if not slot:
             raise ManagerError(400, "need_slot", "다시 만들 VM(슬롯)을 지정하세요.", "")
         live = [r for r in live if r.get("slot") == slot]
     if not live:
-        raise ManagerError(404, "no_resources", "지울 자원이 기록에 없습니다.", "이미 모두 정리되었습니다." if mode == "all" else f"{slot}에 지울 자원이 기록에 없습니다.")
+        raise ManagerError(404, "no_resources", "지울 자원이 기록에 없습니다.", f"{slot}에 지울 자원이 기록에 없습니다." if mode == "recreate_vm" else "이미 모두 정리되었습니다.")
     confirm_id = "c-" + secrets.token_hex(8)
     state.cleanup_previews[confirm_id] = {"mode": mode, "slot": slot, "ids": [r["id"] for r in live]}
     return {"confirm_id": confirm_id, "resources": live}
@@ -100,6 +109,10 @@ def _run(state: AppState, ledger: Ledger, ctx: JobContext, mode: str, ids: list[
             try:
                 hv_id = str(r.get("hypervisor_id"))
                 hv = hvs.get(hv_id) or hvs.setdefault(hv_id, state.hypervisor(hv_id))
+                if r["kind"] == "seed_iso":  # a VM may still hold the ISO in its CD-ROM: eject first
+                    vm = next((x for x in data["resources"] if x["kind"] == "vm" and x.get("slot") == r.get("slot") and x.get("ref") and x.get("state") == "created"), None)
+                    if vm is not None:
+                        hv.detach_seed_iso(str(vm["ref"]), str(r["ref"]))
                 hv.delete_resource(str(r["kind"]), str(r["ref"]))
             except ManagerError as e:
                 ledger.update(r["id"], state="delete_failed")
@@ -113,7 +126,9 @@ def _run(state: AppState, ledger: Ledger, ctx: JobContext, mode: str, ids: list[
         for hv in hvs.values():
             hv.close()
         state.status_cache.clear()
-        if mode == "all":
+        if mode == "seed_iso":
+            pass
+        elif mode == "all":
             state.deploy_runtime.clear()
         else:
             for r in todo:

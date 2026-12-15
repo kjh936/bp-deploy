@@ -192,3 +192,45 @@ def test_deploy_screen_asks_before_deleting():
         assert needle in js
     # the delete call sits inside the confirm button handler, after the list is shown
     assert js.index("삭제할 목록") < js.index('"/api/deploy/cleanup", { confirm_id')
+
+
+# ---- seed ISO 분리·삭제 (OI-47, D-43) ---------------------------------------------------------------------------------------
+
+
+def joined(client, app, vms):
+    all_done(vms, client)
+    app.state.bp.jobs.wait(client.post("/api/cluster-join", json={}).json()["job_id"])
+
+
+def test_seed_iso_cleanup_ejects_and_deletes_only_the_isos(client, app, farm, vms, ready):
+    fake = farm.by_id.get("kvm-01")
+    deploy(client, app)
+    fake = farm.by_id["kvm-01"]
+    r = client.post("/api/deploy/cleanup/preview", json={"mode": "seed_iso"})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "join_not_done"  # first-boot may still need it
+    joined(client, app, vms)
+    shown, job = run_cleanup(client, app, "seed_iso")
+    assert {r["kind"] for r in shown["resources"]} == {"seed_iso"} and len(shown["resources"]) == 6
+    assert job["state"] == "succeeded"
+    assert {k for k, _ in fake.deleted} == {"seed_iso"} and len(fake.detached) == 6
+    assert all(iso.endswith(".iso") for _vm, iso in fake.detached)
+    states = {(r["kind"], r["state"]) for r in ledger(client)["resources"]}
+    assert ("vm", "created") in states and ("seed_iso", "deleted") in states and ("disk", "created") in states
+    assert client.post("/api/deploy/cleanup/preview", json={"mode": "seed_iso"}).status_code == 404  # nothing left
+    # the full cleanup stays blocked after the join
+    assert client.post("/api/deploy/cleanup/preview", json={"mode": "all"}).status_code == 409
+
+
+def test_kvm_detach_ejects_the_cdrom_that_holds_the_iso():
+    from manager.hypervisor.base import HypervisorConfig
+    from manager.hypervisor.kvm import KvmHypervisor
+
+    from .kvmfake import POOL, FakeKvmConn, FakeKvmHost
+    from .test_kvm import PASSWORD, spec
+
+    host = FakeKvmHost()
+    hv = KvmHypervisor(HypervisorConfig("kvm-01", "kvm", "10.0.0.5", 22, "deploy", "SHA256:hostkeyfp"), PASSWORD, ssh_factory=lambda c, p, e: FakeKvmConn(host), probe=lambda a, p: host.fingerprint)
+    ref = hv.create_vm(spec(), lambda r: None)
+    hv.detach_seed_iso(ref, f"{POOL}/seed-bp-db1.iso")
+    assert any("--eject" in c and "--config" in c and "sda" in c for c in host.ejected)
+    hv.detach_seed_iso("no-such-vm", f"{POOL}/seed-bp-db1.iso")  # gone VM: nothing to do

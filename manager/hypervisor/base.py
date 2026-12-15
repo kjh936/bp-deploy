@@ -132,6 +132,9 @@ class Hypervisor(ABC):
         """VM-VM separation rule (vCenter DRS). Optional; only when supports_anti_affinity."""
         raise NotImplementedError
 
+    def detach_seed_iso(self, vm_ref: str, iso_ref: str) -> None:  # noqa: B027 - optional hook
+        """Eject the seed ISO from the VM's CD-ROM so the file can be deleted (it may hold the passphrase, D-43)."""
+
     @abstractmethod
     def power_on(self, ref: str) -> None: ...
 

@@ -30,6 +30,7 @@ class FakeHypervisor(Hypervisor):
         self.supports_anti_affinity = config.kind == "vcenter"
         self.rules: list[tuple[str, str, list[str]]] = []
         self.fail_rule = False
+        self.detached: list[tuple[str, str]] = []
         self.existing_vm_names: set[str] = set()  # VMs somebody else made; create_vm must refuse the same name
         self.credential_uses = 0  # calls that used the account (must stay 0 before trust)
         self.probes = 0
@@ -124,6 +125,9 @@ class FakeHypervisor(Hypervisor):
         on_created(CreatedResource("vm", spec.hostname, ref, planned[-1].location))
         self.vms[ref] = spec
         return ref
+
+    def detach_seed_iso(self, vm_ref: str, iso_ref: str) -> None:
+        self.detached.append((vm_ref, iso_ref))
 
     def power_on(self, ref: str) -> None:
         self.powered.add(ref)

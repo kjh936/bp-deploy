@@ -166,7 +166,7 @@ def check_sizes(project: Project) -> list[Finding]:
     return out
 
 
-def _physical_host(project: Project, s: Server) -> tuple[str, ...] | None:
+def physical_host(project: Project, s: Server) -> tuple[str, ...] | None:
     entry = next((h for h in project.hypervisors if h.id == s.hypervisor_id), None)
     if entry is None:
         return None
@@ -215,7 +215,7 @@ def check_placement(project: Project) -> list[Finding]:
             s = by_slot.get(slot)
             if s is None:
                 continue
-            key = _physical_host(project, s)
+            key = physical_host(project, s)
             if key is None:
                 unknown = True
                 continue

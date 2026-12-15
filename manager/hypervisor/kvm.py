@@ -295,6 +295,19 @@ class KvmHypervisor(Hypervisor):
                 return m.group(1)
         return None
 
+    def detach_seed_iso(self, vm_ref: str, iso_ref: str) -> None:
+        """virsh change-media --eject for the CD-ROM that holds this ISO (both the saved definition and, if running, the VM)."""
+        out = self._ssh().run(["virsh", "-c", URI, "domblklist", vm_ref, "--details"])
+        if out.rc != 0:
+            return  # the VM is gone: nothing to eject
+        for line in out.out.splitlines():
+            cols = line.split()
+            if len(cols) >= 4 and cols[1] == "cdrom" and cols[3] == iso_ref:
+                target = cols[2]
+                self._virsh("change-media", vm_ref, target, "--eject", "--config", "--force", what="seed ISO 분리")
+                self._ssh().run(["virsh", "-c", URI, "change-media", vm_ref, target, "--eject", "--live", "--force"])  # not running: fails, fine
+                return
+
     # ---- delete (called only for ledger entries after confirmation) -------------------------------------
     def delete_resource(self, kind: str, ref: str) -> None:
         if kind == "vm":

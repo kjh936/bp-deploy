@@ -259,3 +259,17 @@ def test_anti_affinity_rule_create_and_delete(tmp_path):
     hv.delete_resource("drs_rule", res.ref)  # already gone
     with pytest.raises(ManagerError):
         hv.create_anti_affinity_rule("c1", "x", [a])
+
+
+def test_detach_seed_iso_points_the_cdrom_back_to_a_client_device(tmp_path):
+    cloud = Cloud("esxi")
+    hv, _, _ = make_hv(cloud)
+    ref = hv.create_vm(spec(tmp_path, mode="seed_iso", cluster=None), lambda r: None)
+    hv.detach_seed_iso(ref, "ha-datacenter|[ds1] bp-seed/seed-bp-db1.iso")
+    _, cfg = [v for k, v in cloud.calls if k == "reconfig"][-1]
+    dev = cfg.deviceChange[0].device
+    assert isinstance(dev.backing, vim.vm.device.VirtualCdrom.RemotePassthroughBackingInfo) and cfg.deviceChange[0].operation == "edit"
+    n = len([k for k, _ in cloud.calls if k == "reconfig"])
+    hv.detach_seed_iso(ref, "ha-datacenter|[ds1] bp-seed/seed-bp-db1.iso")  # already detached: nothing more to change
+    hv.detach_seed_iso("vm-gone", "x|[ds1] y.iso")
+    assert len([k for k, _ in cloud.calls if k == "reconfig"]) == n

@@ -8,6 +8,7 @@ import json
 from manager import validation
 from manager.project import Common, HypervisorEntry, ImageRef, Project, Server
 
+from .conftest import PASSPHRASE
 from .kvmfake import FakeVm
 from .test_deploy import SLOTS, all_done, app, deploy, ip_of, ledger, ready, statuses, vms  # noqa: F401
 
@@ -123,7 +124,17 @@ def test_add_node_creates_vm_waits_for_firstboot_then_joins_on_controller(client
     assert r.status_code == 202, r.text
     job = app.state.bp.jobs.wait(r.json()["job_id"], 30).to_dict()
     assert job["state"] == "succeeded", job
-    assert ctl.calls[-1] == ["bp-cluster-join", "--add-node", "bp-rtp3"]
+    assert ctl.calls[-1] == [
+        "bp-cluster-join", "--add-node", "bp-rtp3",
+        "--answer", "/etc/bp-deploy/answer.add-node.yaml", "--placement", "/etc/bp-deploy/placement.add-node.yaml",
+    ]  # fmt: skip
+    import yaml
+
+    answer = yaml.safe_load(ctl.files["/etc/bp-deploy/answer.add-node.yaml"])
+    assert [h["name"] for h in answer["hosts"]][-1] == "bp-rtp3" and len(answer["hosts"]) == 7
+    assert PASSPHRASE not in ctl.files["/etc/bp-deploy/answer.add-node.yaml"]
+    placement = yaml.safe_load(ctl.files["/etc/bp-deploy/placement.add-node.yaml"])
+    assert placement["bp-db1"] == placement["bp-db2"] == "kvm-01"  # V-31 input for the controller's own check
     names = [x["hostname"] for x in client.get("/api/project").json()["servers"]]
     assert names[-1] == "bp-rtp3" and statuses(client)["rtp3"]["stage"] == "done"
     led = ledger(client)

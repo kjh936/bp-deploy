@@ -66,6 +66,23 @@ function findingsTable(findings) {
 }
 const list = (s) => s.split(",").map((x) => x.trim()).filter(Boolean);
 
+// preview -> the person reads the list -> explicit [삭제 확인] -> job. Nothing is deleted before the confirmation.
+async function runCleanupFlow(box, mode, slot) {
+  const r = await api("POST", "/api/deploy/cleanup/preview", { mode, slot });
+  const info = h("p"), log = h("pre", { class: "log" });
+  const title = { all: "삭제할 목록 (이번 배포 전체)", recreate_vm: `삭제할 목록 (${slot} VM)`, seed_iso: "삭제할 목록 (seed ISO, VM은 그대로)" }[mode];
+  box.replaceChildren(h("div", { class: "card" },
+    h("h3", {}, title),
+    h("table", {}, h("tr", {}, ["종류", "이름", "위치", "상태"].map((t) => h("th", {}, t))),
+      r.resources.map((x) => h("tr", {}, h("td", {}, x.kind), h("td", {}, x.name), h("td", {}, x.location), h("td", {}, x.state)))),
+    h("p", { class: "msg-error" }, "위 자원이 영구히 삭제됩니다. 목록에 없는 VM은 이름이 같아도 지우지 않습니다."),
+    h("button", { class: "primary", onclick: () => guard(async () => {
+      const j = await api("POST", "/api/deploy/cleanup", { confirm_id: r.confirm_id });
+      watch(j.job_id, info, log, () => setTimeout(render, 1500));
+    }) }, "삭제 확인"), " ",
+    h("button", { class: "secondary", onclick: () => box.replaceChildren() }, "취소"), info, log));
+}
+
 // ---- screens ------------------------------------------------------------------------------
 const screens = [
   async function projectScreen(root) {
@@ -204,21 +221,7 @@ const screens = [
       if (w.length) warn.append(h("h3", {}, "배치 경고"), findingsTable(w));
     });
     const cleanupBox = h("div");
-    // preview -> the person reads the list -> explicit [삭제] -> job. Nothing is deleted before the confirmation.
-    async function cleanupFlow(mode, slot) {
-      const r = await api("POST", "/api/deploy/cleanup/preview", { mode, slot });
-      const info = h("p"), log = h("pre", { class: "log" });
-      cleanupBox.replaceChildren(h("div", { class: "card" },
-        h("h3", {}, mode === "all" ? "삭제할 목록 (이번 배포 전체)" : `삭제할 목록 (${slot} VM)`),
-        h("table", {}, h("tr", {}, ["종류", "이름", "위치", "상태"].map((t) => h("th", {}, t))),
-          r.resources.map((x) => h("tr", {}, h("td", {}, x.kind), h("td", {}, x.name), h("td", {}, x.location), h("td", {}, x.state)))),
-        h("p", { class: "msg-error" }, "위 자원이 영구히 삭제됩니다. 목록에 없는 VM은 이름이 같아도 지우지 않습니다."),
-        h("button", { class: "primary", onclick: () => guard(async () => {
-          const j = await api("POST", "/api/deploy/cleanup", { confirm_id: r.confirm_id });
-          watch(j.job_id, info, log, () => setTimeout(render, 1500));
-        }) }, "삭제 확인"), " ",
-        h("button", { class: "secondary", onclick: () => cleanupBox.replaceChildren() }, "취소"), info, log));
-    }
+    const cleanupFlow = (mode, slot) => runCleanupFlow(cleanupBox, mode, slot);
     let jobId = null, offset = 0;
     async function poll() {
       const s = await api("GET", "/api/deploy/status");
@@ -269,13 +272,15 @@ const screens = [
     if (last) watch(last.id, info, logBox);
   },
   async function hcScreen(root) {
-    const logBox = h("pre", { class: "log" }), info = h("p");
+    const logBox = h("pre", { class: "log" }), info = h("p"), seedBox = h("div");
     root.append(h("p", {}, "Service Provider에서 호스트와 컴포넌트를 등록한 뒤 [등록 완료]를 누릅니다. J80, J90을 마저 실행합니다."),
       h("p", { class: "hint" }, "등록 체크리스트 표시는 다음 단계에서 제공됩니다. 컨트롤러 VM의 J70 출력을 참고하세요."),
       h("button", { class: "primary", onclick: () => guard(async () => {
         const r = await api("POST", "/api/hc-confirm");
         watch(r.job_id, info, logBox);
-      }) }, "등록 완료"), info, logBox);
+      }) }, "등록 완료"), info, logBox,
+      h("h3", {}, "정리"), h("p", { class: "hint" }, "클러스터 구성과 H&C 등록이 끝난 뒤 seed ISO를 VM에서 분리하고 지웁니다. 사이트 암호문구가 들어 있을 수 있습니다. VMware(OVF 속성)는 vCenter의 vApp 옵션에서 암호문구 값을 직접 지우세요."),
+      seedBox, h("button", { class: "secondary", onclick: () => guard(() => runCleanupFlow(seedBox, "seed_iso", null)) }, "seed ISO 분리·삭제"));
     const jobs = await api("GET", "/api/jobs?project=current");
     const last = jobs.filter((j) => j.kind === "hc_confirm").pop();
     if (last) watch(last.id, info, logBox);

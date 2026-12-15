@@ -25,6 +25,10 @@ from .state import AppState
 from .vmssh import failure
 
 RELEASE_PATH = "/etc/bp-deploy/cluster-release.json"
+# Files for `bp-cluster-join --add-node ... --answer F --placement F` (bpdeploy/cli.py). The controller's own answer.yaml
+# stays as it is; the grown answer file (no secrets) and the host -> physical host map go to separate files.
+ANSWER_PATH = "/etc/bp-deploy/answer.add-node.yaml"
+PLACEMENT_PATH = "/etc/bp-deploy/placement.add-node.yaml"
 IMAGE_NAME_RE = re.compile(r"^bp-(?P<bp>.+)-ol(?P<os>\d+(?:\.\d+)*)-b(?P<build>\d+)\.(?:qcow2|ova)$")
 PAIRED_KEYS = ("config_db", "reporting_db", "mongo", "redis", "config_servers")  # catalog roles with paired: true (V-27)
 EXIT_OPERATOR = 7  # exit-codes.md: operator action needed (H&C), not an error
@@ -223,15 +227,39 @@ class AddNodeService:
             ctx.log(f"증설 대상: {', '.join(names)}")
             self.deploy._run_deploy(ctx, slots)  # noqa: SLF001 - VM creation is the same code as a normal deploy
             self._wait_firstboot(ctx, slots)
+            self._send_inputs(ctx)
+            argv = ["bp-cluster-join"]
             for name in names:
-                rc = self.deploy._controller_run(ctx, ["bp-cluster-join", "--add-node", name])  # noqa: SLF001
-                if rc == EXIT_OPERATOR:
-                    ctx.log(f"{name}: H&C 등록 체크리스트를 확인하고 Service Provider에서 등록하세요.")
-                elif rc != 0:
-                    raise failure(rc)
+                argv += ["--add-node", name]
+            argv += ["--answer", ANSWER_PATH, "--placement", PLACEMENT_PATH]
+            rc = self.deploy._controller_run(ctx, argv)  # noqa: SLF001
+            if rc == EXIT_OPERATOR:
+                ctx.log("새 서버의 H&C 등록 체크리스트를 확인하고 Service Provider에서 등록하세요.")
+            elif rc != 0:
+                raise failure(rc)
             return {"added": names}
 
         return self.state.jobs.submit("add_node", run)
+
+    def _send_inputs(self, ctx: JobContext) -> None:
+        """Put the grown answer file and the placement map on the controller (the file holds no secret)."""
+        import yaml
+
+        project = self.state.require_project()
+        answer = validation.build_answer(project)
+        where: dict[str, str] = {}
+        for s in project.servers:
+            key = validation.physical_host(project, s)
+            if key:
+                where[s.hostname] = "/".join(key)
+        srv = self.deploy.controller()
+        conn = self.state.vm_connect(srv.ip, self.deploy._need_key())  # noqa: SLF001
+        try:
+            conn.put_bytes(yaml.safe_dump(answer, sort_keys=False, allow_unicode=True).encode("utf-8"), ANSWER_PATH)
+            conn.put_bytes(yaml.safe_dump(where, sort_keys=False).encode("utf-8"), PLACEMENT_PATH)
+        finally:
+            conn.close()
+        ctx.log(f"새 서버가 들어간 응답 파일을 컨트롤러({srv.hostname})에 올렸습니다.")
 
     def _wait_firstboot(self, ctx: JobContext, slots: set[str]) -> None:
         deadline = time.monotonic() + self.state.addnode_wait_timeout

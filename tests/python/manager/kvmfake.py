@@ -26,6 +26,7 @@ class FakeKvmHost:
         self.mem_kb = 64 * 1024 * 1024
         self.free_bytes = 500 * (1 << 30)
         self.logins: list[tuple[str, str | None, str | None]] = []  # (username, password, expected fp)
+        self.ejected: list[list[str]] = []
         self.fingerprint = "SHA256:hostkeyfp"
         self.address_lines = " vnet0      52:54:00:aa:bb:cc    ipv4         10.0.6.11/24\n"
 
@@ -110,6 +111,13 @@ class FakeKvmConn(SshConn):
         if cmd == "start":
             self.h.domains[name]["state"] = "running"
             return self._ok()
+        if cmd == "domblklist":
+            isos = [f for f in self.h.files if f.endswith(".iso") and name in f]
+            rows = "".join(f" file   cdrom    sda      {f}\n" for f in isos)
+            return self._ok(" Type   Device   Target   Source\n" + "-" * 40 + "\n file   disk     vda      /x.qcow2\n" + rows)
+        if cmd == "change-media":
+            self.h.ejected.append(list(a))
+            return self._ok() if "--config" in a else self._bad("error: domain is not running")
         if cmd == "domstate":
             return self._ok(self.h.domains[name]["state"] + "\n")
         if cmd == "domifaddr":
@@ -187,8 +195,8 @@ class FakeVmConn(SshConn):
     def put_file(self, *a, **k) -> None:  # noqa: ANN002, ANN003
         raise AssertionError
 
-    def put_bytes(self, *a, **k) -> None:  # noqa: ANN002, ANN003
-        raise AssertionError
+    def put_bytes(self, data: bytes, remote_path: str) -> None:
+        self.vm.files[remote_path] = data.decode("utf-8")
 
     def close(self) -> None:
         pass
