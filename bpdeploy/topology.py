@@ -93,9 +93,7 @@ def build_answer(
 def build_answer_v2(site: dict, clusters: list[dict], catalog: Catalog) -> dict[str, Any]:
     out_clusters: list[dict] = []
     for c in clusters:
-        body = cluster_from_topology(
-            c["topology"], c["servers"], catalog, prefix=c["prefix"], gateway=c["gateway"]
-        )
+        body = cluster_from_topology(c["topology"], c["servers"], catalog, prefix=c["prefix"], gateway=c["gateway"])
         entry: dict[str, Any] = {"name": c["name"], "topology": body.pop("topology")}
         if body.get("controller") is not None:
             entry["controller"] = body.pop("controller")
