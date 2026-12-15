@@ -98,6 +98,7 @@ class Bench:
             "bp_join_preflight_wait_delay": 1,
             "bp_join_preflight_chrony_retries": 2,
             "bp_join_preflight_chrony_delay": 1,
+            "bp_join_finalize_joined_marker": str(tmp / "markers" / "cluster-joined"),
             "bp_join_add_check_joined_marker": str(tmp / "markers" / "cluster-joined"),
             "bp_join_add_check_release_file": str(self.release_file),
             "bp_join_add_check_image_release_file": str(env.release),
@@ -178,6 +179,8 @@ def test_add_node_adds_the_server_and_a_second_run_changes_nothing(env: Env, ben
     assert "10.0.0.13   n3" in bench.hosts_file.read_text(encoding="utf-8")
     assert "-A INPUT" in bench.rules_file.read_text(encoding="utf-8")
     assert bench.marker.exists()
+    assert (joined := bench.tmp / "markers" / "cluster-joined").exists()  # last step: joined marker
+    assert joined.read_text(encoding="utf-8") == ""
     assert bench.sp_log.read_text(encoding="utf-8").split() == ["restart"]
     for step in ("J00", "J40", "J50", "J70"):
         state = env.state(step)
@@ -189,10 +192,17 @@ def test_add_node_adds_the_server_and_a_second_run_changes_nothing(env: Env, ben
     assert not env.has_state("J60")  # nothing to start for the unpaired roles
     assert not env.has_state("J90")
 
-    second = bench.run()
+    # the marker makes V-27 refuse a full re-run; the J-steps themselves are idempotent (checked with the J-tags)
+    refused = bench.run()
+    assert refused.returncode != 0
+    assert "V-27" in refused.stdout + refused.stderr
+    second = bench.run("--tags", "J50,J70")
     assert second.returncode == 0, second.stdout + second.stderr
-    for step in ("J00", "J40", "J50", "J70"):
-        assert env.state(step)["changed"] == 0, step
+    recap = [ln for ln in second.stdout.split("PLAY RECAP")[1].splitlines() if "changed=" in ln]
+    assert recap
+    for line in recap:
+        assert "changed=0" in line, line
+    assert joined.exists()
     assert bench.sp_log.read_text(encoding="utf-8").split() == ["restart"]  # started once only
 
 

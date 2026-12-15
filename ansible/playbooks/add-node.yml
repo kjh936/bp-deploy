@@ -10,6 +10,7 @@
 #   J40  common certificate on the new servers
 #   J50  start the BP services of the new servers, two at a time
 #   J70  H&C checklist of the new servers only (no waiting: registering is the last step, no J80/J90)
+#   J70  last: cluster-joined marker (same file as J90) on the new servers, so a retry is refused by V-27
 # J60 does not exist here: web, vrrp and users-auth are refused by V-27.
 # Idempotent: a second run changes nothing (the new servers are started once, marker file).
 
@@ -74,4 +75,15 @@
       ansible.builtin.import_role:
         name: bp_join_hc_checklist
         tasks_from: write.yml
+      tags: [J70]
+
+- name: J70 mark the new servers as joined (last step)
+  hosts: bp_add_targets
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Write the cluster-joined marker of the new server
+      ansible.builtin.import_role:
+        name: bp_join_finalize
+        tasks_from: new_node.yml
       tags: [J70]
