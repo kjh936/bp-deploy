@@ -59,6 +59,7 @@ class Server(BaseModel):
     memory_gb: int = 0
     data_disk_gb: int = 0
     full_copy: bool = False
+    template: str | None = None  # added later by 증설: catalog slot whose roles and size this server copies
 
 
 def default_virtual_router_id() -> int:

@@ -68,7 +68,7 @@ def build_answer(project: Project) -> dict[str, Any]:
         site["vip"] = {"address": c.vip.address, "virtual_router_id": c.vip.virtual_router_id}
     hosts = []
     for s in project.servers:
-        sd = slots.get(s.slot) or {}
+        sd = slots.get(s.template or s.slot) or {}
         spec = list(sd.get("bp_components") or []) + [f"preset:{p}" for p in sd.get("bp_presets") or []]
         try:
             from bpdeploy.model import expand_components
@@ -148,7 +148,7 @@ def check_sizes(project: Project) -> list[Finding]:
     sizes = catalogs.topologies().get("sizes") or {}
     out: list[Finding] = []
     for i, s in enumerate(project.servers):
-        size = sizes.get(((topo.get("slots") or {}).get(s.slot) or {}).get("size", ""))
+        size = sizes.get(((topo.get("slots") or {}).get(s.template or s.slot) or {}).get("size", ""))
         if not size:
             continue
         need_disk = (size.get("disk_gb") or {}).get("data", 0)

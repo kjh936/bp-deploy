@@ -1,0 +1,263 @@
+# ruff: noqa: E501  (Korean messages count as double width)
+"""증설 (design "운영 중 서버 추가", "이미지 버전 관리와 증설"). Instruct and monitor only.
+
+check()  reads the controller's /etc/bp-deploy/cluster-release.json over SSH and judges the chosen image:
+         V-32 (BP version differs = ERROR, build number only = WARN), V-27 (paired role = ERROR), V-31 (placement WARN),
+         plus the normal validator on the answer file with the new servers added.
+start()  checks again, adds the new servers to the project, makes their VMs, waits for first-boot, then runs
+         `bp-cluster-join --add-node <name>` on the controller for each and shows the log.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from pathlib import Path
+from typing import Any
+
+from . import catalogs, validation
+from .deploy import DeployService
+from .errors import ManagerError
+from .jobs import Job, JobContext
+from .project import Project, Server
+from .state import AppState
+from .vmssh import failure
+
+RELEASE_PATH = "/etc/bp-deploy/cluster-release.json"
+IMAGE_NAME_RE = re.compile(r"^bp-(?P<bp>.+)-ol(?P<os>\d+(?:\.\d+)*)-b(?P<build>\d+)\.(?:qcow2|ova)$")
+PAIRED_KEYS = ("config_db", "reporting_db", "mongo", "redis", "config_servers")  # catalog roles with paired: true (V-27)
+EXIT_OPERATOR = 7  # exit-codes.md: operator action needed (H&C), not an error
+
+
+def parse_image_name(path: str) -> dict[str, str]:
+    """bp-<BP version>-ol<OS>-b<build>.<ext> -> {"bp_version", "os_release", "build", "image_name"}."""
+    name = path.replace("\\", "/").rsplit("/", 1)[-1]
+    m = IMAGE_NAME_RE.match(name)
+    if not m:
+        raise ManagerError(
+            422, "bad_image_name", "이미지 파일 이름에서 BP 버전과 빌드 번호를 읽을 수 없습니다.",
+            "bp-<BP버전>-ol<OS>-b<빌드>.qcow2(또는 .ova) 형식의 이름을 쓰세요.",
+        )  # fmt: skip
+    return {
+        "bp_version": m["bp"], "os_release": m["os"], "build": m["build"],
+        "image_name": name.rsplit(".", 1)[0],
+    }  # fmt: skip
+
+
+def _paired_slots(cluster: dict[str, Any]) -> dict[str, str]:
+    """slot -> first paired catalog role it holds (config-db, reporting-db, mongo, redis, sentinel, config-server)."""
+    out: dict[str, str] = {}
+
+    def mark(role: str, *vals: Any) -> None:
+        for v in vals:
+            for slot in v if isinstance(v, list) else [v]:
+                if slot:
+                    out.setdefault(str(slot), role)
+
+    cdb, rdb, mongo, redis = (cluster.get(k) or {} for k in ("config_db", "reporting_db", "mongo", "redis"))
+    mark("config-db", cdb.get("master"), cdb.get("slave"))
+    mark("reporting-db", rdb.get("master"), rdb.get("slave"))
+    mark("mongo", mongo.get("members"), mongo.get("arbiter"))
+    mark("redis", redis.get("master"), redis.get("replica"))
+    mark("sentinel", redis.get("sentinels"))
+    mark("config-server", cluster.get("config_servers"))
+    return out
+
+
+class AddNodeService:
+    def __init__(self, state: AppState) -> None:
+        self.state = state
+        self.deploy = DeployService(state)
+
+    # ---- inputs ---------------------------------------------------------------------------------------------------
+    def image_info(self, image_id: str | None, image_path: str | None) -> tuple[Path, dict[str, str]]:
+        project = self.state.require_project()
+        if image_path:
+            path = Path(image_path)
+        elif project.image and project.image.path and image_id in (None, "", "current", project.image.id):
+            path = Path(project.image.path)
+        else:
+            raise ManagerError(404, "image_not_found", "증설에 쓸 이미지를 찾을 수 없습니다.", "3단계에서 이미지를 고르거나 이미지 경로를 지정하세요.")
+        if not path.is_file():
+            raise ManagerError(422, "no_image", "골든 이미지 파일을 찾을 수 없습니다.", "이미지 경로를 확인하세요.")
+        return path, parse_image_name(str(path))
+
+    def new_servers(self, project: Project, raw: list[Server]) -> list[Server]:
+        """Fill template, size and checks for the servers to add. Returns copies; nothing is saved."""
+        topo = validation.topology_def(project)
+        slots = topo.get("slots") or {}
+        sizes = catalogs.topologies().get("sizes") or {}
+        taken = {s.slot for s in project.servers}
+        names = {s.hostname for s in project.servers}
+        if not raw:
+            raise ManagerError(400, "no_servers", "추가할 서버가 없습니다.", "서버를 한 대 이상 입력하세요.")
+        out: list[Server] = []
+        for s in raw:
+            s = s.model_copy(deep=True)
+            template = s.template or (re.sub(r"\d+$", "", s.slot) + "1")
+            if template not in slots:
+                raise ManagerError(
+                    422, "unknown_template", f"{s.slot}가 따라 할 슬롯({template})을 토폴로지에서 찾을 수 없습니다.",
+                    "template에 같은 역할의 기존 슬롯(예: rtp1)을 지정하세요.",
+                )  # fmt: skip
+            if s.slot in taken or s.hostname in names or not s.hostname or not s.ip:
+                raise ManagerError(
+                    422, "bad_new_server", f"{s.slot}의 슬롯 이름, 호스트명 또는 IP가 비었거나 이미 쓰고 있습니다.",
+                    "새 서버마다 겹치지 않는 슬롯 이름(예: rtp3), 호스트명, IP를 입력하세요.",
+                )  # fmt: skip
+            size = sizes.get((slots[template] or {}).get("size", "")) or {}
+            s.vcpu = s.vcpu or int(size.get("vcpu", 0))
+            s.memory_gb = s.memory_gb or int(size.get("memory_gb", 0))
+            s.data_disk_gb = s.data_disk_gb or int((size.get("disk_gb") or {}).get("data", 0))
+            s.template = template
+            taken.add(s.slot)
+            names.add(s.hostname)
+            out.append(s)
+        return out
+
+    def read_release(self) -> dict[str, Any] | None:
+        """cluster-release.json from the controller (state.md section 4). None when it is missing or unreadable."""
+        srv = self.deploy.controller()
+        key = self.deploy._need_key()  # noqa: SLF001
+        conn = self.state.vm_connect(srv.ip, key)
+        try:
+            r = conn.run(["cat", RELEASE_PATH], timeout=30.0)
+        finally:
+            conn.close()
+        if r.rc != 0:
+            return None
+        try:
+            data = json.loads(r.out)
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) and data.get("bp_version") else None
+
+    # ---- check ----------------------------------------------------------------------------------------------------------
+    def check(self, image_id: str | None, image_path: str | None, raw_servers: list[Server]) -> dict[str, Any]:
+        project = self.state.require_project()
+        _path, image = self.image_info(image_id, image_path)
+        news = self.new_servers(project, raw_servers)
+        release = self.read_release()
+        findings = self.findings(project, news, image, release)
+        merged = validation.merge({"schema_version": 1}, findings)
+        merged["release"] = release
+        merged["image"] = image
+        merged["servers"] = [s.model_dump(mode="json") for s in news]
+        merged["can_add"] = bool(merged["ok"] and self.state.passphrase is not None)
+        return merged
+
+    def findings(
+        self, project: Project, news: list[Server], image: dict[str, str], release: dict[str, Any] | None
+    ) -> list[validation.Finding]:
+        out: list[validation.Finding] = []
+        # V-32: image vs the running cluster
+        if release is None:
+            out.append(validation.finding(
+                "V-32", "ERROR", "cluster-release.json",
+                "컨트롤러에서 클러스터 릴리스 기록(cluster-release.json)을 읽을 수 없습니다.",
+                "컨트롤러에서 'bp-deploy record-release'로 현재 BP 버전을 기록한 뒤 다시 검사하세요.",
+            ))  # fmt: skip
+        elif str(release.get("bp_version")) != image["bp_version"]:
+            out.append(validation.finding(
+                "V-32", "ERROR", "image.bp_version",
+                f"이미지의 BP 버전({image['bp_version']})이 운영 중인 클러스터({release.get('bp_version')})와 다릅니다.",
+                "클러스터와 같은 BP 버전의 이미지로 증설하세요. 버전을 올리려면 가이드의 업그레이드 절차를 먼저 마치세요.",
+            ))  # fmt: skip
+        elif _build_number(release.get("image_build")) != _build_number(image["build"]):
+            out.append(validation.finding(
+                "V-32", "WARN", "image.build",
+                f"이미지 빌드 번호({image['build']})가 클러스터({release.get('image_build') or '알 수 없음'})와 다릅니다.",
+                "OS 패치 수준이 다를 수 있습니다. 의도한 이미지인지 확인하세요.",
+            ))  # fmt: skip
+        # V-27: only N+1 roles may be added
+        cluster = validation.topology_def(project).get("cluster") or {}
+        paired = _paired_slots(cluster)
+        for s in news:
+            role = paired.get(s.template or "")
+            if role:
+                out.append(validation.finding(
+                    "V-27", "ERROR", f"servers[{s.slot}]",
+                    f"{s.hostname or s.slot}가 짝이 있는 역할({role})을 따라 하므로 증설할 수 없습니다.",
+                    "RTP, 상담원 연결 멀티플렉서 같은 N+1 역할만 증설합니다. DB·Mongo·Redis·Config Server는 대상이 아닙니다.",
+                ))  # fmt: skip
+        # the normal validator and the manager-only checks on the answer file with the new hosts
+        grown = project.model_copy(deep=True)
+        grown.servers = list(grown.servers) + news
+        for s in news:
+            if not s.hypervisor_id or not any(h.id == s.hypervisor_id for h in grown.hypervisors):
+                out.append(validation.finding("ENV-PLACE", "ERROR", f"servers[{s.slot}]", f"{s.slot}의 하이퍼바이저가 지정되지 않았습니다.", "새 서버를 놓을 하이퍼바이저를 고르세요."))
+        result = validation.run_validator(validation.build_answer(grown))
+        mine = {f["id"] for f in out if f["id"] in ("V-27", "V-32")}  # bpdeploy may report these too: keep one
+        out += [f for f in result.get("findings", []) if f["id"] not in mine]
+        out += validation.manager_findings(grown)
+        return out
+
+    # ---- run -------------------------------------------------------------------------------------------------------------------
+    def start(self, image_id: str | None, image_path: str | None, raw_servers: list[Server]) -> Job:
+        result = self.check(image_id, image_path, raw_servers)
+        if not result["ok"]:
+            raise ManagerError(
+                422, "cannot_add_node", "검증 오류가 있어 증설할 수 없습니다.", "오류를 고친 뒤 다시 시도하세요.", {"findings": result["findings"]}
+            )  # fmt: skip
+        if self.state.passphrase is None:
+            raise ManagerError(409, "no_passphrase", "사이트 암호문구가 없어 컨트롤러에 접속할 수 없습니다.", "7단계에서 암호문구를 다시 입력하세요.")
+        ledger = self.deploy.ledger()
+        if ledger.read() is None:
+            raise ManagerError(409, "no_deploy", "배포 기록이 없습니다.", "이 프로젝트로 배포한 클러스터에서만 증설할 수 있습니다.")
+        project = self.state.require_project()
+        news = self.new_servers(project, raw_servers)
+        before = list(project.servers)
+        with self.state.lock:
+            project.servers = before + news  # from now on status, retry and cleanup treat them like any slot
+            try:
+                self.deploy.check_ready()
+            except ManagerError:
+                project.servers = before
+                raise
+            self.state.save_project()
+        slots = {s.slot for s in news}
+        names = [s.hostname for s in news]
+
+        def run(ctx: JobContext) -> dict[str, Any]:
+            ctx.log(f"증설 대상: {', '.join(names)}")
+            self.deploy._run_deploy(ctx, slots)  # noqa: SLF001 - VM creation is the same code as a normal deploy
+            self._wait_firstboot(ctx, slots)
+            for name in names:
+                rc = self.deploy._controller_run(ctx, ["bp-cluster-join", "--add-node", name])  # noqa: SLF001
+                if rc == EXIT_OPERATOR:
+                    ctx.log(f"{name}: H&C 등록 체크리스트를 확인하고 Service Provider에서 등록하세요.")
+                elif rc != 0:
+                    raise failure(rc)
+            return {"added": names}
+
+        return self.state.jobs.submit("add_node", run)
+
+    def _wait_firstboot(self, ctx: JobContext, slots: set[str]) -> None:
+        deadline = time.monotonic() + self.state.addnode_wait_timeout
+        last = ""
+        while not ctx.cancelled:
+            status = self.deploy.status(fresh=True)
+            mine = [v for v in status["vms"] if v["slot"] in slots]
+            failed = [v for v in mine if v["stage"] == "failed"]
+            if failed:
+                v = failed[0]
+                err = v.get("error") or {}
+                raise ManagerError(
+                    502, "firstboot_failed", f"{v['hostname']}의 first-boot가 실패했습니다: {err.get('message', '')}",
+                    "10단계에서 [재시도] 또는 [실패한 VM만 다시 만들기]를 쓴 뒤 증설을 다시 시작하세요.",
+                )  # fmt: skip
+            line = ", ".join(f"{v['hostname']}={v['stage']}" for v in mine)
+            if line != last:
+                ctx.log(f"first-boot 대기: {line}")
+                last = line
+            if mine and all(v["stage"] == "done" for v in mine):
+                return
+            if time.monotonic() > deadline:
+                raise ManagerError(504, "firstboot_timeout", "새 서버의 first-boot가 시간 안에 끝나지 않았습니다.", "VM 콘솔을 확인하고 10단계에서 상태를 보세요.")
+            time.sleep(self.state.join_poll_interval)
+
+
+def _build_number(text: Any) -> int | None:
+    m = re.search(r"\d+", str(text or ""))
+    return int(m.group()) if m else None

@@ -150,6 +150,7 @@ class FakeVm:
         self.status_seq: list[dict] = []  # successive bp-status answers; the last one stays
         self.join_lines = ["J00 preflight", "J10 db-replication"]
         self.calls: list[list[str]] = []
+        self.files: dict[str, str] = {}  # remote path -> text, answered to `cat <path>`
 
 
 def status_json(
@@ -169,6 +170,9 @@ class FakeVmConn(SshConn):
 
     def run(self, argv, input=None, timeout=600.0) -> RunResult:  # noqa: ANN001, A002
         self.vm.calls.append(list(argv))
+        if argv[0] == "cat":
+            text = self.vm.files.get(argv[1])
+            return RunResult(0, text, "") if text is not None else RunResult(1, "", "No such file")
         assert list(argv) == ["bp-status", "--json"]
         if self.vm.status_seq:
             self.vm.status = self.vm.status_seq.pop(0) if len(self.vm.status_seq) > 1 else self.vm.status_seq[0]
