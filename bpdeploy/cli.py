@@ -27,8 +27,10 @@ from typing import Any
 
 import yaml
 
+from . import addnode as addnode_mod
 from . import derive
 from . import inputs as inputs_mod
+from . import release as release_mod
 from . import runner as runner_mod
 from . import status as status_mod
 from .errors import (
@@ -54,6 +56,7 @@ from .validate import (
     validate_node_identity,
     validate_node_network,
     validate_passphrase,
+    validate_placement,
 )
 
 
@@ -106,6 +109,8 @@ def _validate_one(path: str, args: argparse.Namespace, passphrase: str | None) -
     )
     if passphrase is not None:
         findings = findings + validate_passphrase(passphrase, passphrase)
+    if args.placement:
+        findings = findings + validate_placement(answer, load_answer(args.placement), load_catalog(args.catalog_dir))
     return findings, _fingerprint_for(answer, passphrase)
 
 
@@ -121,6 +126,9 @@ def validate_main(argv: list[str] | None = None) -> int:
         help="사이트 암호문구 파일('-'는 표준 입력). 비밀값 계산 경로 검증과 사이트 지문 계산",
     )
     parser.add_argument("--node", metavar="NAME", help="이 VM의 node_name(V-05)")
+    parser.add_argument(
+        "--placement", metavar="FILE", help="호스트명 -> 물리 호스트(ESXi/KVM) YAML. 이중화 짝 배치 경고(V-31)"
+    )
     parser.add_argument(
         "--catalog-dir", metavar="DIR", default=None, help="catalog/가 들어 있는 디렉터리(기본: 도구 위치)"
     )
@@ -319,9 +327,10 @@ def main(argv: list[str] | None = None) -> int:
         "firstboot": firstboot_main,
         "cluster-join": cluster_join_main,
         "status": status_main,
+        "deploy": deploy_main,
     }
     if not args or args[0] not in commands:
-        sys.stderr.write("사용법: python3 -m bpdeploy <validate|prepare|compare-fingerprints> [옵션]\n")
+        sys.stderr.write("사용법: python3 -m bpdeploy <validate|prepare|compare-fingerprints|deploy|...> [옵션]\n")
         return EXIT_NO_INPUT
     return commands[args[0]](args[1:])
 
@@ -568,6 +577,115 @@ def _inventory_clusters(inventory: Path) -> list[str]:
     return sorted(g[len("cluster_") :] for g in children if isinstance(g, str) and g.startswith("cluster_"))
 
 
+def _add_node_main(args: argparse.Namespace, force: list[str]) -> int:
+    """bp-cluster-join --add-node: V-27/V-32 checks, inventory refresh, then add-node.yml (design 증설)."""
+    targets = list(dict.fromkeys(args.add_node))
+    bad = [t for t in targets if not re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?", t) or len(t) > 63]
+    if bad:
+        return _usage_error(f"--add-node 이름이 올바르지 않습니다: {', '.join(bad)}", "hosts[].name을 쓰세요.")
+    paths = runner_mod.Paths()
+    if args.etc_dir:
+        paths.etc = Path(args.etc_dir)
+    if not paths.inventory.is_file():
+        sys.stderr.write(
+            BpError(
+                EXIT_NO_INPUT,
+                f"inventory({paths.inventory})가 없습니다. 이 컨트롤러의 cluster-join이 끝나지 않았습니다.",
+                "증설은 cluster-join이 끝난 클러스터의 컨트롤러에서만 실행합니다.",
+            ).format()
+            + "\n"
+        )
+        return EXIT_NO_INPUT
+    try:
+        answer = load_answer(args.answer or (paths.etc / "answer.yaml"))
+        placement = load_answer(args.placement) if args.placement else None
+    except BpError as exc:
+        sys.stderr.write(exc.format() + "\n")
+        return exc.code
+    node_name = runner_mod.read_node_name(paths)
+    if node_name is None:
+        sys.stderr.write(
+            BpError(
+                EXIT_NO_INPUT,
+                f"{paths.etc / 'node.env'}에서 이 컨트롤러의 노드 이름을 읽지 못했습니다.",
+                "first-boot(F00)가 끝난 VM인지 확인하세요.",
+            ).format()
+            + "\n"
+        )
+        return EXIT_NO_INPUT
+
+    lock = runner_mod.Lock(paths.lock)
+    if not lock.acquire():
+        sys.stderr.write(
+            BpError(
+                EXIT_LOCKED,
+                f"다른 bp-deploy 작업이 실행 중입니다({paths.lock} 잠금).",
+                "먼저 실행한 작업이 끝난 뒤 다시 실행하세요. 'bp-status'로 진행 상황을 볼 수 있습니다.",
+            ).format()
+            + "\n"
+        )
+        return EXIT_LOCKED
+    try:
+        cat = load_catalog()
+        findings = addnode_mod.check_add_node(
+            paths, targets, answer, image_release_file=args.image_release, placement=placement, catalog=cat
+        )
+        for line in format_findings(findings):
+            sys.stderr.write(line + "\n")
+        started_iso, started_ts = runner_mod.now_iso(), time.time()
+        if addnode_mod.has_error(findings):
+            count = sum(1 for f in findings if f.level == "ERROR")
+            err = BpError(
+                EXIT_VALIDATION,
+                f"증설 검사에서 오류가 {count}건 나왔습니다. 서버 설정은 바꾸지 않았습니다.",
+                "위 오류(V-xx)를 고친 뒤 'bp-cluster-join --add-node'를 다시 실행하세요.",
+                step="J00",
+            )
+            sys.stderr.write(err.format() + "\n")
+            if not args.check:
+                runner_mod.write_report(
+                    paths,
+                    phase="add-node",
+                    exit_code=EXIT_VALIDATION,
+                    started=started_iso,
+                    finished=runner_mod.now_iso(),
+                    duration_s=round(time.time() - started_ts, 1),
+                    error={"exit_code": err.code, "message": err.message, "hint": err.hint},
+                    failed_step="J00",
+                    next_action=err.hint,
+                    node_name=node_name,
+                )
+            return EXIT_VALIDATION
+        if not args.check:
+            addnode_mod.refresh_inventory(paths, answer, node_name, cat)
+        cmd = runner_mod.playbook_command(
+            paths,
+            "add-node.yml",
+            force=force,
+            check=args.check,
+            debug=args.debug,
+            extra_vars={"bp_add_nodes": targets},
+        )
+        env = runner_mod.playbook_env(paths, "add-node", started=started_iso, check=args.check)
+        rc = runner_mod.run_playbook(cmd, env, paths.ansible_dir)
+        return _finish(
+            paths,
+            "add-node",
+            rc,
+            started_iso,
+            started_ts,
+            check=args.check,
+            default_hint="로그를 확인해 원인을 고친 뒤 같은 'bp-cluster-join --add-node'를 다시 실행하세요.",
+        )
+    except BpError as exc:
+        sys.stderr.write(exc.format() + "\n")
+        return exc.code
+    except Exception as exc:  # noqa: BLE001 - entry point maps everything to exit code 4
+        return _unexpected("bp-cluster-join", exc)
+    finally:
+        lock.release()
+
+
 def cluster_join_main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="bp-cluster-join", description="컨트롤러에서 클러스터를 연결합니다(J00~J90). single은 --local."
@@ -576,6 +694,16 @@ def cluster_join_main(argv: list[str] | None = None) -> int:
     parser.add_argument("--confirm", metavar="hc", help="H&C 등록을 마친 뒤 J80, J90 실행(--confirm hc)")
     parser.add_argument("--local", action="store_true", help="single 모드: 이 VM에서 J20, J40, J50, J60, J70만 실행")
     parser.add_argument("--cluster", metavar="NAME", help="클러스터 하나만 처리(--limit cluster_<NAME>)")
+    parser.add_argument(
+        "--add-node",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="운영 중인 클러스터에 새 서버 증설(여러 번 지정 가능). RTP처럼 짝이 없는 역할만",
+    )
+    parser.add_argument("--answer", metavar="FILE", help="--add-node: 새 서버를 넣은 응답 파일(기본: answer.yaml)")
+    parser.add_argument("--image-release", metavar="FILE", help="--add-node: 새 이미지의 릴리스 파일(V-32)")
+    parser.add_argument("--placement", metavar="FILE", help="--add-node: 호스트명 -> 물리 호스트 YAML(V-31 경고)")
     parser.add_argument(
         "--force", action="append", default=[], metavar="STEP", help="되돌리기 어려운 단계 허용(예: J10)"
     )
@@ -600,6 +728,15 @@ def cluster_join_main(argv: list[str] | None = None) -> int:
         return _usage_error(
             "--cluster 이름이 올바르지 않습니다.", "응답 파일 clusters[].name과 같은 소문자 이름을 쓰세요."
         )
+
+    if args.add_node:
+        if args.confirm or from_step or args.local or args.cluster:
+            return _usage_error(
+                "--add-node는 --from, --confirm, --local, --cluster와 함께 쓸 수 없습니다.", "증설만 따로 실행하세요."
+            )
+        return _add_node_main(args, force)
+    if args.answer or args.image_release or args.placement:
+        return _usage_error("--answer, --image-release, --placement는 --add-node 전용입니다.", "옵션을 확인하세요.")
 
     if args.confirm:
         tags = list(runner_mod.JOIN_CONFIRM)
@@ -706,6 +843,108 @@ def cluster_join_main(argv: list[str] | None = None) -> int:
         return _unexpected("bp-cluster-join", exc)
     finally:
         lock.release()
+
+
+# ---------------------------------------------------------------- bp-deploy (admin commands)
+
+
+def _record_release(args: argparse.Namespace, run: Any) -> int:
+    etc = Path(args.etc_dir or os.environ.get("BP_ETC_DIR", DEFAULT_ETC_DIR))
+    release_file = Path(args.cluster_release_file) if args.cluster_release_file else etc / "cluster-release.json"
+    previous = release_mod.read_cluster_release(release_file) or {}
+    try:
+        gv = yaml.safe_load((etc / "group_vars" / "all.yml").read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        gv = {}
+    site_name = gv.get("bp_site_name") or previous.get("site_name")
+    cluster_name = gv.get("bp_cluster_name") or previous.get("cluster_name")
+    if not site_name or not cluster_name:
+        raise BpError(
+            EXIT_NO_INPUT,
+            f"클러스터 이름과 사이트 이름을 알 수 없습니다({etc / 'group_vars' / 'all.yml'}이 없습니다).",
+            "first-boot가 끝난 컨트롤러에서 실행하세요.",
+        )
+    image = release_mod.read_image_release(args.image_release_file or release_mod.IMAGE_RELEASE_FILE)
+    version = args.bp_version
+    if not version:
+        rc, out = run(["rpm", "-q", "--qf", "%{VERSION}", inputs_mod.BP_RPM])
+        version = out.strip() if rc == 0 and out.strip() else (image or {}).get("bp_version")
+    if not version:
+        raise BpError(
+            EXIT_NO_INPUT,
+            "BP 버전을 알 수 없습니다(servicepattern-core RPM과 이미지 릴리스 파일이 없습니다).",
+            "--bp-version으로 업그레이드한 버전을 직접 지정하세요.",
+        )
+    if image is not None and image.get("bp_version") != version:
+        image = {"image_name": args.image_name or "", "build": "", "os_release": (image or {}).get("os_release", "")}
+    elif args.image_name and image is not None:
+        image = dict(image, image_name=args.image_name)
+    doc, changed = release_mod.record_release(
+        release_file,
+        cluster_name=str(cluster_name),
+        site_name=str(site_name),
+        bp_version=str(version),
+        image=image,
+        recorded_by="record-release",
+    )
+    verb = "기록했습니다" if changed else "이미 같은 값이라 바꾸지 않았습니다"
+    print(f"cluster-release.json {verb}: 클러스터 {doc['cluster_name']}, BP 버전 {doc['bp_version']} ({release_file})")
+    return EXIT_OK
+
+
+def _release_check(args: argparse.Namespace) -> int:
+    etc = Path(args.etc_dir or os.environ.get("BP_ETC_DIR", DEFAULT_ETC_DIR))
+    release_file = Path(args.cluster_release_file) if args.cluster_release_file else etc / "cluster-release.json"
+    findings = release_mod.check_image_release(
+        release_mod.read_cluster_release(release_file), release_mod.read_image_release(args.image_release_file)
+    )
+    for line in format_findings(findings):
+        print(line)
+    if has_errors(findings):
+        return EXIT_VALIDATION
+    print("V-32 통과: 증설 이미지의 BP 버전이 클러스터와 같습니다.")
+    return EXIT_OK
+
+
+def deploy_main(argv: list[str] | None = None, *, runner: Any = None) -> int:
+    """bin/bp-deploy: record-release, release-check (purge-secrets and install-cert are not implemented yet)."""
+    parser = argparse.ArgumentParser(prog="bp-deploy", description="bp-deploy 관리 명령")
+    sub = parser.add_subparsers(dest="command", metavar="<명령>")
+    rec = sub.add_parser("record-release", help="업그레이드 뒤 cluster-release.json을 새 버전으로 갱신")
+    rec.add_argument("--bp-version", help="기록할 BP 버전(기본: 설치된 servicepattern-core RPM)")
+    rec.add_argument("--image-name", help="기록할 이미지 이름(기본: /etc/bp-image-release)")
+    rec.add_argument("--image-release-file", help="이미지 릴리스 파일(기본: /etc/bp-image-release)")
+    rec.add_argument("--cluster-release-file", help="cluster-release.json 위치(기본: /etc/bp-deploy/)")
+    rec.add_argument("--etc-dir", default=None, help=argparse.SUPPRESS)
+    chk = sub.add_parser("release-check", help="이미지 릴리스 파일을 cluster-release.json과 비교(V-32)")
+    chk.add_argument("--image-release-file", required=True, help="증설할 이미지의 bp-image-release 파일")
+    chk.add_argument("--cluster-release-file", help="cluster-release.json 위치(기본: /etc/bp-deploy/)")
+    chk.add_argument("--etc-dir", default=None, help=argparse.SUPPRESS)
+    for name in ("purge-secrets", "install-cert"):
+        sub.add_parser(name, help="아직 구현되지 않았습니다")
+    args = _parse(parser, argv)
+    try:
+        if args.command == "record-release":
+            return _record_release(args, runner or inputs_mod.default_runner)
+        if args.command == "release-check":
+            return _release_check(args)
+        if args.command in ("purge-secrets", "install-cert"):
+            sys.stderr.write(
+                BpError(
+                    EXIT_NO_INPUT,
+                    f"'{args.command}'은(는) 이 버전에서 아직 지원하지 않습니다.",
+                    "다음 버전을 기다리세요.",
+                ).format()
+                + "\n"
+            )
+            return EXIT_NO_INPUT
+        parser.print_usage(sys.stderr)
+        return EXIT_NO_INPUT
+    except BpError as exc:
+        sys.stderr.write(exc.format() + "\n")
+        return exc.code
+    except Exception as exc:  # noqa: BLE001 - entry point maps everything to exit code 4
+        return _unexpected("bp-deploy", exc)
 
 
 def status_main(argv: list[str] | None = None) -> int:

@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
-"""bp-deploy admin command (purge-secrets, release-check, record-release, install-cert). Stage 0 placeholder."""
+"""bp-deploy admin command: record-release, release-check (purge-secrets, install-cert: later)."""
+import os
 import sys
 
-sys.stderr.write("bp-deploy: 아직 구현되지 않았습니다 (0단계 뼈대).\n")
-sys.exit(4)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
+
+from bpdeploy.cli import deploy_main  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(deploy_main())

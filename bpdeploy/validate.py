@@ -1051,6 +1051,8 @@ def validate_placement(answer: Any, placement: Any, catalog: Catalog | None = No
     ctx = _Ctx()
     if not isinstance(answer, dict) or not isinstance(placement, dict) or not placement:
         return ctx.findings
+    if isinstance(placement.get("placement"), dict):
+        placement = placement["placement"]  # also accept a file with a top-level `placement:` key
     where = {str(k): str(v) for k, v in placement.items() if v not in (None, "")}
     for index, (_name, sl) in enumerate(cluster_slices(answer)):
         model = build_model(sl, cat)
