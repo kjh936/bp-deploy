@@ -1,0 +1,28 @@
+---
+# add-node J50: start the BP services of a new server once. Existing servers are never touched.
+- name: Make the marker directory
+  ansible.builtin.file:
+    path: "{{ bp_join_bp_start_new_node_marker | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: not ansible_check_mode
+
+- name: Restart all BP services on the new server with sp_servers.sh
+  ansible.builtin.command:
+    argv:
+      - "{{ bp_join_bp_start_sp_servers }}"
+      - restart
+    creates: "{{ bp_join_bp_start_new_node_marker }}"
+  when: not ansible_check_mode
+
+- name: Remember that the new server was started
+  ansible.builtin.copy:
+    content: ""
+    dest: "{{ bp_join_bp_start_new_node_marker }}"
+    force: false
+    owner: root
+    group: root
+    mode: "0644"
+  when: not ansible_check_mode

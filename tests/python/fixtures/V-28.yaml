@@ -1,0 +1,9 @@
+rule: V-28
+level: WARN
+base: ha16-max
+pass:
+  - {}
+fail:
+  - patch: {"hosts[6].roles": [rtp]}            # 7 RTP hosts
+  - patch:                                    # 17 hosts
+      "hosts[16]": {name: bp-h17, ip: 10.0.6.50, prefix: 24, gateway: 10.0.6.1, roles: [], bp_components: []}

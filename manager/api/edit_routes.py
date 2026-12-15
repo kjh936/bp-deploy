@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field
 
-from .. import catalogs, validation
+from .. import catalogs, joinguard, validation
 from ..errors import ManagerError
 from ..project import Common, Options, Server
 from .deps import st
@@ -52,6 +52,7 @@ def put_topology(body: TopologyIn, request: Request) -> dict:
                     slot=slot, vcpu=size.get("vcpu", 0), memory_gb=size.get("memory_gb", 0),
                     data_disk_gb=(size.get("disk_gb") or {}).get("data", 0),
                 ))  # fmt: skip
+        joinguard.refuse_add_node_edit(state, new)
         project.topology, project.single_slot, project.servers = body.topology, single_slot, new
         state.save_project()
     return project_view(state)
@@ -71,6 +72,7 @@ def put_servers(body: list[Server], request: Request) -> dict:
                 raise ManagerError(
                     400, "bad_hypervisor_id", "등록되지 않은 하이퍼바이저를 골랐습니다.", "2단계에서 먼저 등록하세요."
                 )
+        joinguard.refuse_add_node_edit(state, body)
         project.servers = body
         state.save_project()
         findings = validation.manager_findings(project)

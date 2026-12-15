@@ -63,6 +63,22 @@
 - [ ] OI-42 Mongo 계정: 계약에는 `mongo.password` 하나뿐이라 bpadmin(root)·super(clusterMonitor)·앱 계정이 같은 비밀번호 — 계정별 비밀번호가 필요한지
 - [ ] OI-43 InfluxDB를 켤 때 backup 포트 8088을 끄는 설정 키(F70 주변, 미구현)
 - [ ] OI-44 "실패한 VM만 다시 만들기"로 같은 IP에 VM을 다시 만들면 컨트롤러 known_hosts 때문에 J00이 실패 — 3단계 정리 기능에서 해당 항목 삭제 절차 필요
-- [ ] OI-45 add-node.yml(3단계)에 증설 대상 노드 목록 변수(`bp_add_nodes` 등)가 계약에 없음
+- [x] OI-45 (해결: `bp_add_nodes` 실행 변수, inventory.md 5-1) add-node.yml(3단계)에 증설 대상 노드 목록 변수(`bp_add_nodes` 등)가 계약에 없음
 - [ ] OI-46 도구 자체 경로·이름(`/var/lib/bp-deploy/markers`, `/var/lib/bp-deploy/generated`, `virt-install --os-variant generic`)을 설계서에 적을지
-- [ ] OI-47 배포 관리자가 KVM seed ISO(암호문구 평문 `site-passphrase` 포함, D-43)를 cluster-join(J90) 뒤 자동으로 분리·삭제하지 않음 — 3단계 정리 기능에서 구현. 그전까지 T-06 절차의 수동 분리·삭제
+- [x] OI-47 (해결: 정리 모드 `seed_iso`, D-70. VMware vApp·guestinfo 암호문구 자동 삭제는 미구현 → OI-55) 배포 관리자가 KVM seed ISO(암호문구 평문 `site-passphrase` 포함, D-43)를 cluster-join(J90) 뒤 자동으로 분리·삭제하지 않음 — 3단계 정리 기능에서 구현. 그전까지 T-06 절차의 수동 분리·삭제
+- [x] OI-48 (해결: D-72) 증설로 응답 파일에 호스트가 늘면 사이트 지문이 바뀌어 새 VM과 기존 노드의 지문이 다름(V-23). 컨트롤러는 암호문구 없이 다시 계산할 수 없음 — 새 노드끼리만 비교할지 결정 필요(D-58)
+- [ ] OI-49 add-node 중 기존 노드 하나가 SSH 불가면 종료 4로 멈춤 — V-23처럼 `[E6]`로 묶을지
+- [ ] OI-50 `web`, `vrrp`, `users-auth`를 증설할 수 있는지 BP 확인(D-62)
+- [ ] OI-51 ovftool이 명령마다 vCenter 비밀번호를 물음(30대 = 30번). 자격 증명 재사용 방법 확인. cmd.exe 명령 길이 8191자 제한 때문에 30대 v2는 sh·PowerShell 권장
+- [ ] OI-52 Packer 템플릿이 BP RPM을 VM으로 복사하지 않는데 `build.yaml`의 RPM 경로는 VM 안에서 유효해야 함 — 템플릿 보완 필요(image 담당)
+- [ ] OI-53 BP RPM 파일 이름 규칙(`imagebuild.py` `RPM_HINTS`, `version_from_rpm`, TODO(BP 확인))
+- [ ] OI-54 출고 검사 서비스 목록에 `configserver`, `webportal` 같은 BP 서비스가 catalog에 없어 빠짐
+- [ ] OI-55 VMware vApp 속성·`guestinfo.bp.site_passphrase`의 암호문구를 cluster-join 뒤 자동으로 지우지 않음(D-70)
+- [ ] OI-56 `bp-cluster-join --add-node`가 H&C 대기로 7을 내는지(manager는 7을 성공으로 봄) 랩 확인
+- [ ] OI-57 ESXi 단독 무료 라이선스에서 API 쓰기 허용 여부(T-21)
+- [ ] OI-58 정리·내려받기 job `kind`가 `image_upload`로 겹침 — 계약 이름 정리 검토
+- [ ] OI-59 `bp-deploy purge-secrets`, `install-cert` 미구현(종료 3). 설계서 "현장 실행 순서" 6이 purge-secrets를 전제함(OI-41과 함께)
+- [ ] OI-60 `bp-deploy-client new`, `import install-sheet.csv` 미구현. 배포 관리자 12단계 화면의 체크리스트 표시 미구현이라 T-20 "손으로 친 명령 0개" 예외 1건
+- [ ] OI-61 (add-node 새 노드는 D-79로 해결, 남은 것: 이 변경 전 클러스터) add-node로 들어온 노드와 이 변경 전에 구성된 클러스터의 노드에는 `cluster-joined` 표식이 없음 — add-node 끝에 새 노드에도 쓰거나 `record-release`가 만들게 할지(지금은 Python의 answer.yaml 검사가 막음)
+- [ ] OI-62 증설 VM이 만들어졌지만 전원 켜기에 실패하면 재시도가 전원을 켜지 않고 first-boot를 기다림(일반 retry도 같음). 실패한 증설을 버리는 동작 없음(이어서 하기·다시 만들기만)
+- [ ] OI-63 D-81 이전 형식 ledger(자원에 `hostname`·`ip` 없음)에 열린 증설 VM이 있으면 정리·재시도·포기가 막힘 — 컨트롤러에서 손으로 확인 필요

@@ -1,0 +1,17 @@
+rule: V-32
+level: ERROR
+call: release
+pass:
+  - args:
+      cluster_release: {bp_version: 5.x.y, image_name: bp-5.x.y-ol9.6-b03, image_build: b03}
+      image_release: {bp_version: 5.x.y, image_name: bp-5.x.y-ol9.6-b03, build: b03}
+fail:
+  - args:                                              # BP version differs
+      cluster_release: {bp_version: 5.x.y, image_build: b03}
+      image_release: {bp_version: 5.x.z, build: b03}
+  - args:                                              # cluster-release.json missing
+      cluster_release: null
+      image_release: {bp_version: 5.x.y, build: b03}
+  - args:                                              # image release missing
+      cluster_release: {bp_version: 5.x.y, image_build: b03}
+      image_release: null

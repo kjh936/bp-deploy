@@ -1,0 +1,7 @@
+---
+# The firewall service only, never a BP service.
+- name: Reload iptables after add-node
+  ansible.builtin.systemd:
+    name: "{{ bp_firewall_service }}"
+    state: reloaded
+  when: bp_join_add_sync_reload_firewall | bool

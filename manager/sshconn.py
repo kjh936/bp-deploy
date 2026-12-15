@@ -71,6 +71,10 @@ class SshConn(ABC):
     @abstractmethod
     def put_bytes(self, data: bytes, remote_path: str) -> None: ...
 
+    def get_file(self, remote_path: str, local_path: str, progress: ProgressBytes | None = None) -> None:
+        """Download one file (image build outputs). Optional: connections that never download need not implement it."""
+        raise NotImplementedError
+
     @abstractmethod
     def close(self) -> None: ...
 
@@ -195,6 +199,10 @@ class ParamikoConn(SshConn):
 
     def put_bytes(self, data: bytes, remote_path: str) -> None:
         self._sftp_client().putfo(io.BytesIO(data), remote_path)
+
+    def get_file(self, remote_path: str, local_path: str, progress: ProgressBytes | None = None) -> None:
+        with open(local_path, "wb") as f:
+            self._sftp_client().getfo(remote_path, f, callback=progress)
 
     def close(self) -> None:
         for obj in (self._sftp, self._transport):

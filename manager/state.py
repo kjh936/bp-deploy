@@ -1,3 +1,4 @@
+# ruff: noqa: E501  (Korean messages count as double width)
 """Process-wide state of one manager run. Secrets exist only here, in memory."""
 
 from __future__ import annotations
@@ -15,6 +16,9 @@ from .project import Project, save
 from .sshconn import SshConn
 
 VmConnect = Callable[[str, str], SshConn]  # (ip, deploy_ssh private key PEM) -> logged-in session
+
+
+SshConnect = Callable[[str], SshConn]  # (hypervisor id) -> logged-in session to that KVM host (image build server)
 
 
 def default_vm_connect(ip: str, key_pem: str) -> SshConn:
@@ -36,6 +40,7 @@ class AppState:
         log_dir: Path,
         factory: HypervisorFactory | None = None,
         vm_connect: VmConnect | None = None,
+        ssh_connect: SshConnect | None = None,
     ) -> None:
         self.token = token
         self.port = port
@@ -48,12 +53,15 @@ class AppState:
         self._master: tuple[str, str, bytes] | None = None  # (site name, passphrase, key); memory only
         self.seen_fingerprints: dict[str, str] = {}  # hypervisor id -> last fingerprint from test
         self.vm_connect: VmConnect = vm_connect or default_vm_connect
+        self.ssh_connect: SshConnect = ssh_connect or self._default_ssh_connect
+        self.imagebuild_poll_interval = 3.0  # seconds between reads of the build log on the build server
         self.join_poll_interval = 5.0  # single: seconds between bp-status reads while watching the join
         self.join_watch_timeout = 7200.0
+        self.addnode_wait_timeout = 3600.0  # 증설: seconds to wait for the new VMs' first-boot
         self.status_ttl = 2.0  # seconds a VM status stays cached (the screen polls every 2 s)
         self.deploy_runtime: dict[str, dict[str, Any]] = {}  # slot -> {"stage", "error"} of this run
         self.status_cache: dict[str, tuple[float, dict[str, Any]]] = {}
-        self.cleanup_previews: dict[str, list[dict[str, Any]]] = {}  # confirm_id -> resources shown to the person
+        self.cleanup_previews: dict[str, dict[str, Any]] = {}  # confirm_id -> {mode, slot, ids} shown to the person
         self.lock = threading.RLock()
         self.shutdown_requested = False
         self.jobs = JobStore(lambda: self.project_path.parent if self.project_path else None, self.secret_values)
@@ -100,6 +108,20 @@ class AppState:
         self.status_cache.clear()
         self.cleanup_previews.clear()
         self.clear_passphrase()
+
+    def _default_ssh_connect(self, hv_id: str) -> SshConn:
+        """SSH to a registered KVM host with the pinned host key (D-33). The password stays in memory."""
+        from .sshconn import ParamikoConn
+
+        entry = next((h for h in self.require_project().hypervisors if h.id == hv_id), None)
+        if entry is None or entry.kind != "kvm":
+            raise ManagerError(404, "hypervisor_not_found", "빌드 서버로 쓸 KVM 호스트를 찾을 수 없습니다.", "2단계에서 KVM 호스트를 추가하세요.")
+        if not entry.trusted_fingerprint:
+            raise ManagerError(409, "not_trusted", "지문을 확인하지 않은 하이퍼바이저입니다.", "[연결 테스트] 후 지문을 확인하세요.")
+        return ParamikoConn(
+            entry.address, entry.port, entry.username,
+            password=self.hv_passwords.get(hv_id), expected_fingerprint=entry.trusted_fingerprint,
+        )  # fmt: skip
 
     def hypervisor(self, hv_id: str) -> Hypervisor:
         project = self.require_project()

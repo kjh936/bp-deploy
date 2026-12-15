@@ -1,0 +1,11 @@
+---
+# add-node J00, part 2: bring /etc/hosts and the iptables rules of the existing servers up to date with the new server.
+# The templates and their defaults are the ones of the first-boot roles (F10 bp_identity, F30 bp_firewall), so the files
+# are identical to what a first-boot of the same answer file writes. Nothing here restarts a BP service.
+bp_join_add_sync_roles_dir: "{{ playbook_dir }}/../roles"
+bp_join_add_sync_identity_defaults: "{{ bp_join_add_sync_roles_dir }}/bp_identity/defaults/main.yml"
+bp_join_add_sync_firewall_defaults: "{{ bp_join_add_sync_roles_dir }}/bp_firewall/defaults/main.yml"
+bp_join_add_sync_hosts_template: "{{ bp_join_add_sync_roles_dir }}/bp_identity/templates/hosts.j2"
+bp_join_add_sync_firewall_template: "{{ bp_join_add_sync_roles_dir }}/bp_firewall/templates/iptables.rules.j2"
+# Reload the firewall service after the rules file changed (handler). Only a test bench without systemd turns this off.
+bp_join_add_sync_reload_firewall: true

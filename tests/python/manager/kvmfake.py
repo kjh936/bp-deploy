@@ -26,6 +26,7 @@ class FakeKvmHost:
         self.mem_kb = 64 * 1024 * 1024
         self.free_bytes = 500 * (1 << 30)
         self.logins: list[tuple[str, str | None, str | None]] = []  # (username, password, expected fp)
+        self.ejected: list[list[str]] = []
         self.fingerprint = "SHA256:hostkeyfp"
         self.address_lines = " vnet0      52:54:00:aa:bb:cc    ipv4         10.0.6.11/24\n"
 
@@ -110,6 +111,13 @@ class FakeKvmConn(SshConn):
         if cmd == "start":
             self.h.domains[name]["state"] = "running"
             return self._ok()
+        if cmd == "domblklist":
+            isos = [f for f in self.h.files if f.endswith(".iso") and name in f]
+            rows = "".join(f" file   cdrom    sda      {f}\n" for f in isos)
+            return self._ok(" Type   Device   Target   Source\n" + "-" * 40 + "\n file   disk     vda      /x.qcow2\n" + rows)
+        if cmd == "change-media":
+            self.h.ejected.append(list(a))
+            return self._ok() if "--config" in a else self._bad("error: domain is not running")
         if cmd == "domstate":
             return self._ok(self.h.domains[name]["state"] + "\n")
         if cmd == "domifaddr":
@@ -147,9 +155,11 @@ class FakeVm:
         self.up = False  # SSH answers
         self.status: dict | None = None  # bp-status --json content (None = bp-status prints nothing yet)
         self.join_rc = 0
+        self.abandon_rc = 0
         self.status_seq: list[dict] = []  # successive bp-status answers; the last one stays
         self.join_lines = ["J00 preflight", "J10 db-replication"]
         self.calls: list[list[str]] = []
+        self.files: dict[str, str] = {}  # remote path -> text, answered to `cat <path>`
 
 
 def status_json(
@@ -169,6 +179,11 @@ class FakeVmConn(SshConn):
 
     def run(self, argv, input=None, timeout=600.0) -> RunResult:  # noqa: ANN001, A002
         self.vm.calls.append(list(argv))
+        if argv[0] == "cat":
+            text = self.vm.files.get(argv[1])
+            return RunResult(0, text, "") if text is not None else RunResult(1, "", "No such file")
+        if argv[:2] == ["bp-cluster-join", "--abandon-add-node"]:
+            return RunResult(self.vm.abandon_rc, "", "")
         assert list(argv) == ["bp-status", "--json"]
         if self.vm.status_seq:
             self.vm.status = self.vm.status_seq.pop(0) if len(self.vm.status_seq) > 1 else self.vm.status_seq[0]
@@ -183,8 +198,8 @@ class FakeVmConn(SshConn):
     def put_file(self, *a, **k) -> None:  # noqa: ANN002, ANN003
         raise AssertionError
 
-    def put_bytes(self, *a, **k) -> None:  # noqa: ANN002, ANN003
-        raise AssertionError
+    def put_bytes(self, data: bytes, remote_path: str) -> None:
+        self.vm.files[remote_path] = data.decode("utf-8")
 
     def close(self) -> None:
         pass

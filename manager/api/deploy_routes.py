@@ -1,13 +1,11 @@
-"""Screens 10-12: deploy, status, ledger, cluster-join, H&C confirm, cleanup preview.
-
-Retry and the cleanup itself (vm_retry, cleanup) stay 501 until stage 3 (api/stubs.py).
-"""
+"""Screens 10-12: deploy, status, ledger, retry, cleanup (preview -> confirm -> delete), cluster-join, H&C confirm."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
+from .. import cleanup
 from ..deploy import DeployService
 from ..errors import ManagerError
 from .deps import st
@@ -48,7 +46,23 @@ class CleanupPreviewIn(BaseModel):
 
 @router.post("/deploy/cleanup/preview")
 def cleanup_preview(body: CleanupPreviewIn, request: Request) -> dict:
-    return DeployService(st(request)).cleanup_preview(body.mode, body.slot)
+    state = st(request)
+    return cleanup.preview(state, DeployService(state).ledger(), body.mode, body.slot)
+
+
+class CleanupIn(BaseModel):
+    confirm_id: str
+
+
+@router.post("/deploy/cleanup", status_code=202)
+def cleanup_run(body: CleanupIn, request: Request) -> dict:
+    state = st(request)
+    return {"job_id": cleanup.start(state, DeployService(state).ledger(), body.confirm_id).id}
+
+
+@router.post("/deploy/vms/{slot}/retry", status_code=202)
+def vm_retry(slot: str, request: Request) -> dict:
+    return {"job_id": DeployService(st(request)).retry(slot).id}
 
 
 class ClusterJoinIn(BaseModel):

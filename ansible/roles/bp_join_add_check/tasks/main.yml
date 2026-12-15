@@ -1,0 +1,141 @@
+---
+# add-node J00, part 1: stop before anything changes when the request is wrong (V-27, V-32). Runs on the controller.
+- name: Check that the request names new servers of this cluster
+  ansible.builtin.assert:
+    that:
+      - bp_add_nodes is defined
+      - bp_add_nodes is sequence
+      - bp_add_nodes is not string
+      - bp_add_nodes | length > 0
+      - bp_add_nodes | difference(groups['all']) | length == 0
+      - bp_add_nodes | intersect(groups['bp_self'] | default([])) | length == 0
+      - bp_mode == 'ha'
+    quiet: true
+    fail_msg: |-
+      [E2] 무엇이: 증설 대상 서버 목록(bp_add_nodes)이 올바르지 않습니다.
+      왜: 목록이 비었거나, 응답 파일 hosts[]에 없는 이름이거나, 컨트롤러 자신이거나, single 모드입니다.
+      다음 할 일: 응답 파일 hosts[]에 새 서버를 추가해 bp-validate를 통과시킨 뒤 'bp-cluster-join --add-node <이름>'을 실행하세요.
+
+- name: Look for the cluster-joined marker of J90 on each named server
+  ansible.builtin.stat:
+    path: "{{ bp_join_add_check_joined_marker }}"
+  register: bp_join_add_check_joined
+  delegate_to: "{{ item }}"
+  loop: "{{ bp_add_nodes }}"
+  ignore_unreachable: true
+  failed_when: false
+
+- name: Stop when a named server is already part of the cluster (V-27)
+  ansible.builtin.fail:
+    msg: |-
+      [E2] 무엇이: V-27 이미 클러스터에 구성된 서버는 증설 대상이 아닙니다: {{ bp_join_add_check_existing | join(', ') }}
+      왜: 이 서버는 cluster-join(J90)을 마쳤습니다. 증설 playbook이 기존 서버의 BP 서비스를 다시 시작하거나 J40을 다시 실행하면 안 됩니다.
+      다음 할 일: --add-node에는 새로 만든 서버의 이름만 주세요. 기존 서버를 고치려면 증설이 아니라 운영 절차를 따르세요.
+  vars:
+    bp_join_add_check_existing: >-
+      {{ bp_join_add_check_joined.results | selectattr('stat', 'defined') | selectattr('stat.exists')
+         | map(attribute='item') | list }}
+  when: bp_join_add_check_existing | length > 0
+
+- name: Stop when a new server has a paired or unsupported role (V-27)
+  ansible.builtin.fail:
+    msg: |-
+      [E2] 무엇이: V-27 증설할 수 없는 역할이 있습니다: {{ bp_join_add_check_bad | join('; ') }}
+      왜: DB, Mongo, Redis, Sentinel, Config Server처럼 짝이 있는 역할은 기존 서버의 설정을 바꿔 다시 시작해야 합니다.
+      web, vrrp, users-auth도 클러스터 구역에서 오므로 증설 대상이 아닙니다.
+      다음 할 일: 증설 서버의 역할을 {{ bp_join_add_check_allowed_roles | join(', ') }} 중에서만 고르세요.
+  vars:
+    bp_join_add_check_bad: >-
+      {%- set bad = [] -%}
+      {%- for name in bp_add_nodes -%}
+      {%- set extra = hostvars[name].bp_roles | default([]) | difference(bp_join_add_check_allowed_roles) | sort -%}
+      {%- if extra | length > 0 -%}{%- set _ = bad.append(name ~ ' (' ~ extra | join(', ') ~ ')') -%}{%- endif -%}
+      {%- endfor -%}
+      {{ bad }}
+  when: bp_join_add_check_bad | length > 0
+
+- name: Stop when a new server appears in a cluster field of the answer file (V-27)
+  ansible.builtin.fail:
+    msg: |-
+      [E2] 무엇이: V-27 증설할 수 없는 역할이 있습니다: {{ bp_join_add_check_in_cluster | join(', ') }}이(가)
+      클러스터 구역(config_servers, web, users_auth, redis)에 들어 있습니다.
+      왜: 클러스터 구역에 있는 서버는 다른 서버의 설정을 바꿔 다시 시작해야 합니다.
+      다음 할 일: 증설 서버는 hosts[]에만 두고 클러스터 구역에는 넣지 마세요. 허용 역할: {{ bp_join_add_check_allowed_roles | join(', ') }}
+  vars:
+    bp_join_add_check_cluster_names: >-
+      {{ (bp_config_servers | default([])) + (bp_web_hosts | default([])) + (bp_users_auth_hosts | default([])) +
+         ([(bp_redis | default({})).master | default(none), (bp_redis | default({})).replica | default(none)] | select | list) +
+         ((bp_redis | default({})).sentinels | default([])) }}
+    bp_join_add_check_in_cluster: "{{ bp_add_nodes | intersect(bp_join_add_check_cluster_names) | sort }}"
+  when: bp_join_add_check_in_cluster | length > 0
+
+- name: Read the release of this cluster (cluster-release.json)
+  ansible.builtin.slurp:
+    src: "{{ bp_join_add_check_release_file }}"
+  register: bp_join_add_check_release
+  failed_when: false
+
+- name: Stop when the cluster release is not recorded (V-32 cannot be checked)
+  ansible.builtin.fail:
+    msg: |-
+      [E2] 무엇이: V-32 {{ bp_join_add_check_release_file }}이(가) 없어 이미지 버전을 비교할 수 없습니다.
+      왜: 다른 BP 버전의 이미지로 증설하면 클러스터에 버전이 섞입니다. cluster-join J90이 이 파일을 남깁니다.
+      다음 할 일: cluster-join을 끝내거나, 이미 운영 중인 클러스터면 컨트롤러에서 'bp-deploy record-release'를 실행한 뒤 다시 시도하세요.
+  when: bp_join_add_check_release.content is not defined
+
+- name: Read the image release of each new server
+  ansible.builtin.slurp:
+    src: "{{ bp_join_add_check_image_release_file }}"
+  register: bp_join_add_check_images
+  delegate_to: "{{ item }}"
+  loop: "{{ bp_add_nodes }}"
+  ignore_unreachable: true
+  failed_when: false
+
+- name: Collect version differences of the new servers (V-32)
+  ansible.builtin.set_fact:
+    bp_join_add_check_version_diff: "{{ bp_join_add_check_version_diff_list }}"
+    bp_join_add_check_build_diff: "{{ bp_join_add_check_build_diff_list }}"
+  vars:
+    bp_join_add_check_cluster: "{{ bp_join_add_check_release.content | b64decode | from_json }}"
+    bp_join_add_check_version_diff_list: >-
+      {%- set out = [] -%}
+      {%- for r in bp_join_add_check_images.results if r.content is defined -%}
+      {%- set img = r.content | b64decode | from_json -%}
+      {%- if img.bp_version | default('') != bp_join_add_check_cluster.bp_version | default('') -%}
+      {%- set _ = out.append(r.item ~ ': 이미지 ' ~ (img.bp_version | default('알 수 없음')) ~
+                             ', 클러스터 ' ~ (bp_join_add_check_cluster.bp_version | default('알 수 없음'))) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ out }}
+    bp_join_add_check_build_diff_list: >-
+      {%- set out = [] -%}
+      {%- for r in bp_join_add_check_images.results if r.content is defined -%}
+      {%- set img = r.content | b64decode | from_json -%}
+      {%- if img.bp_version | default('') == bp_join_add_check_cluster.bp_version | default('')
+             and img.build | default('') != bp_join_add_check_cluster.image_build | default('') -%}
+      {%- set _ = out.append(r.item ~ ': 빌드 ' ~ (img.build | default('?')) ~
+                             ', 클러스터 ' ~ (bp_join_add_check_cluster.image_build | default('?'))) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Stop when a new server has another BP version (V-32)
+  ansible.builtin.fail:
+    msg: |-
+      [E2] 무엇이: V-32 증설 서버의 BP 버전이 클러스터와 다릅니다: {{ bp_join_add_check_version_diff | join('; ') }}
+      왜: 같은 클러스터에 다른 BP 버전을 섞으면 서비스 간 통신이 맞지 않을 수 있습니다.
+      다음 할 일: 클러스터와 같은 BP 버전의 이미지로 새 VM을 다시 만드세요(이미지 보관소의 버전별 이미지).
+  when: bp_join_add_check_version_diff | length > 0
+
+- name: Warn when only the build number differs (V-32)
+  ansible.builtin.debug:
+    msg: "[WARN V-32] 빌드 번호만 다릅니다(OS 패치 차이): {{ bp_join_add_check_build_diff | join('; ') }}. 증설은 계속합니다."
+  when: bp_join_add_check_build_diff | length > 0
+
+- name: Put the new servers in the group bp_add_targets
+  ansible.builtin.add_host:
+    name: "{{ item }}"
+    groups: bp_add_targets
+  loop: "{{ bp_add_nodes }}"
+  changed_when: false

@@ -1,0 +1,21 @@
+---
+# add-node: mark a new server as joined, after its services started and the checklist was written.
+# Same marker file as J90 (bp_join_finalize_joined_marker), so add-node refuses the server the next time (V-27).
+- name: Make the marker directory
+  ansible.builtin.file:
+    path: "{{ bp_join_finalize_joined_marker | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: not ansible_check_mode
+
+- name: Mark the new server as joined
+  ansible.builtin.copy:
+    content: ""
+    dest: "{{ bp_join_finalize_joined_marker }}"
+    force: false
+    owner: root
+    group: root
+    mode: "0644"
+  when: not ansible_check_mode

@@ -3,3 +3,5 @@
 bp_join_finalize_release_file: /etc/bp-deploy/cluster-release.json
 bp_join_finalize_image_release_file: /etc/bp-image-release
 bp_join_finalize_recorded_by: cluster-join
+# Written on every node by J90: tells add-node (bp_join_add_check) that the node is an existing server.
+bp_join_finalize_joined_marker: /var/lib/bp-deploy/markers/cluster-joined

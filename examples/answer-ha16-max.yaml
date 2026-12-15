@@ -1,0 +1,181 @@
+---
+# Largest single cluster verified by the guide: 16 hosts (preset ha16-max, "솔루션 확장").
+# RTP H1-H6, SIP H7/H8, Config Server H7/H9/H10, Config DB H13/H14, Reporting DB H15/H16, Mongo H14 arbiter + H15/H16.
+# TODO(BP 확인) Redis and Sentinel on H14-H16 and the Mongo rs.initiate target are [추정] (docs/open-items.md OI-09, OI-16).
+# More than 16 hosts or 6 RTP in one cluster gives V-28 (WARN): split into clusters (answer-2clusters.yaml).
+schema_version: 1
+site:
+  name: acme-seoul
+  mode: ha
+  bp_version: 5.x.y
+  timezone: UTC
+  domain: bp.local
+  ntp_servers:
+    - 10.0.6.1
+  dns_servers:
+    - 10.0.6.2
+  cluster_cidr: 10.0.6.0/24
+  interface: auto
+  public_hostname: cc.example.com
+  vip:
+    address: 10.0.6.100
+    virtual_router_id: 51
+cluster:
+  controller: bp-h13
+  config_servers:
+    - bp-h7
+    - bp-h9
+    - bp-h10
+  config_db:
+    master: bp-h13
+    slave: bp-h14
+  reporting_db:
+    master: bp-h15
+    slave: bp-h16
+  mongo:
+    replset: rs0
+    members:
+      - bp-h16
+      - bp-h15
+    arbiter: bp-h14
+  redis:
+    master_name: mymaster
+    master: bp-h15
+    replica: bp-h16
+    sentinels:
+      - bp-h14
+      - bp-h15
+      - bp-h16
+  users_auth:
+    - bp-h7
+    - bp-h9
+    - bp-h10
+  web:
+    - bp-h11
+    - bp-h12
+hosts:
+  - name: bp-h1
+    ip: 10.0.6.11
+    prefix: 24
+    gateway: 10.0.6.1
+    roles:
+      - rtp
+    bp_components: preset:rtp
+  - name: bp-h2
+    ip: 10.0.6.12
+    prefix: 24
+    gateway: 10.0.6.1
+    roles:
+      - rtp
+    bp_components: preset:rtp
+  - name: bp-h3
+    ip: 10.0.6.13
+    prefix: 24
+    gateway: 10.0.6.1
+    roles:
+      - rtp
+    bp_components: preset:rtp
+  - name: bp-h4
+    ip: 10.0.6.14
+    prefix: 24
+    gateway: 10.0.6.1
+    roles:
+      - rtp
+    bp_components: preset:rtp
+  - name: bp-h5
+    ip: 10.0.6.15
+    prefix: 24
+    gateway: 10.0.6.1
+    roles:
+      - rtp
+    bp_components: preset:rtp
+  - name: bp-h6
+    ip: 10.0.6.16
+    prefix: 24
+    gateway: 10.0.6.1
+    roles:
+      - rtp
+    bp_components: preset:rtp
+  - name: bp-h7
+    ip: 10.0.6.17
+    prefix: 24
+    gateway: 10.0.6.1
+    roles: []
+    bp_components:
+      - SIP Processor
+      - Scenario Engine
+  - name: bp-h8
+    ip: 10.0.6.18
+    prefix: 24
+    gateway: 10.0.6.1
+    roles: []
+    bp_components:
+      - SIP Processor
+      - Scenario Engine
+      - Agent Server
+  - name: bp-h9
+    ip: 10.0.6.19
+    prefix: 24
+    gateway: 10.0.6.1
+    roles: []
+    bp_components:
+      - Router
+      - Agent Server
+  - name: bp-h10
+    ip: 10.0.6.20
+    prefix: 24
+    gateway: 10.0.6.1
+    roles: []
+    bp_components:
+      - Scenario Engine
+      - Router
+      - Agent Server
+  - name: bp-h11
+    ip: 10.0.6.21
+    prefix: 24
+    gateway: 10.0.6.1
+    roles: []
+    bp_components:
+      - Stat Server
+      - Agent Web Server
+      - Portal Web Server
+      - Client Web Server
+  - name: bp-h12
+    ip: 10.0.6.22
+    prefix: 24
+    gateway: 10.0.6.1
+    roles: []
+    bp_components:
+      - Stat Server
+      - Agent Web Server
+      - Portal Web Server
+      - Client Web Server
+  - name: bp-h13
+    ip: 10.0.6.23
+    prefix: 24
+    gateway: 10.0.6.1
+    roles: []
+    bp_components:
+      - Router
+      - Aggregator
+      - Scheduler
+  - name: bp-h14
+    ip: 10.0.6.24
+    prefix: 24
+    gateway: 10.0.6.1
+    roles: []
+    bp_components:
+      - Router
+      - Scheduler
+  - name: bp-h15
+    ip: 10.0.6.25
+    prefix: 24
+    gateway: 10.0.6.1
+    roles: []
+    bp_components: []
+  - name: bp-h16
+    ip: 10.0.6.26
+    prefix: 24
+    gateway: 10.0.6.1
+    roles: []
+    bp_components: []

@@ -35,7 +35,7 @@ def _translate(node: Any, mapping: dict[str, str]) -> Any:
     return node
 
 
-def _topology_def(project: Project) -> dict[str, Any]:
+def topology_def(project: Project) -> dict[str, Any]:
     return catalogs.topologies().get("topologies", {}).get(project.topology or "", {}) or {}
 
 
@@ -47,7 +47,7 @@ def _bp_catalog() -> Any:
 
 def build_answer(project: Project) -> dict[str, Any]:
     """Project -> answer.yaml dict (docs/design.md answer file schema). No secrets."""
-    topo = _topology_def(project)
+    topo = topology_def(project)
     slots = topo.get("slots") or {}
     single = topo.get("mode") == "single" or project.topology == "single"
     c = project.common
@@ -68,7 +68,7 @@ def build_answer(project: Project) -> dict[str, Any]:
         site["vip"] = {"address": c.vip.address, "virtual_router_id": c.vip.virtual_router_id}
     hosts = []
     for s in project.servers:
-        sd = slots.get(s.slot) or {}
+        sd = slots.get(s.template or s.slot) or {}
         spec = list(sd.get("bp_components") or []) + [f"preset:{p}" for p in sd.get("bp_presets") or []]
         try:
             from bpdeploy.model import expand_components
@@ -144,11 +144,11 @@ def merge(result: dict[str, Any], extra: list[Finding]) -> dict[str, Any]:
 
 def check_sizes(project: Project) -> list[Finding]:
     """V-26: vCPU, memory or data disk smaller than the slot's catalog size."""
-    topo = _topology_def(project)
+    topo = topology_def(project)
     sizes = catalogs.topologies().get("sizes") or {}
     out: list[Finding] = []
     for i, s in enumerate(project.servers):
-        size = sizes.get(((topo.get("slots") or {}).get(s.slot) or {}).get("size", ""))
+        size = sizes.get(((topo.get("slots") or {}).get(s.template or s.slot) or {}).get("size", ""))
         if not size:
             continue
         need_disk = (size.get("disk_gb") or {}).get("data", 0)
@@ -166,7 +166,7 @@ def check_sizes(project: Project) -> list[Finding]:
     return out
 
 
-def _physical_host(project: Project, s: Server) -> tuple[str, ...] | None:
+def physical_host(project: Project, s: Server) -> tuple[str, ...] | None:
     entry = next((h for h in project.hypervisors if h.id == s.hypervisor_id), None)
     if entry is None:
         return None
@@ -179,7 +179,7 @@ def _physical_host(project: Project, s: Server) -> tuple[str, ...] | None:
     return None  # vCenter with only a cluster: DRS decides
 
 
-def _pair_groups(cluster: dict[str, Any]) -> list[tuple[str, list[str]]]:
+def pair_groups(cluster: dict[str, Any]) -> list[tuple[str, list[str]]]:
     groups: list[tuple[str, list[str]]] = []
 
     def pair(path: str, *vals: Any) -> None:
@@ -202,20 +202,20 @@ def _pair_groups(cluster: dict[str, Any]) -> list[tuple[str, list[str]]]:
 
 def check_placement(project: Project) -> list[Finding]:
     """V-31: redundant pair members on the same physical host (warning only)."""
-    topo = _topology_def(project)
+    topo = topology_def(project)
     cluster = topo.get("cluster")
     if not cluster or topo.get("mode") == "single":
         return []
     by_slot = {s.slot: s for s in project.servers}
     out: list[Finding] = []
     unknown = False
-    for path, slots in _pair_groups(cluster):
+    for path, slots in pair_groups(cluster):
         seen: dict[tuple[str, ...], str] = {}
         for slot in slots:
             s = by_slot.get(slot)
             if s is None:
                 continue
-            key = _physical_host(project, s)
+            key = physical_host(project, s)
             if key is None:
                 unknown = True
                 continue

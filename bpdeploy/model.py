@@ -23,7 +23,22 @@ import yaml
 
 from .errors import EXIT_NO_INPUT, EXIT_VALIDATION, BpError
 
-SUPPORTED_SCHEMA_VERSIONS = (1,)  # schema v2 (clusters[]) is stage 3
+SUPPORTED_SCHEMA_VERSIONS = (1, 2)  # 2 = clusters[] (design "확장")
+DEFAULT_CLUSTER_NAME = "default"
+CLUSTER_NAME_RE = r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+# keys of a clusters[] entry that are copied into the v1-style `cluster` section
+CLUSTER_SECTION_KEYS = (
+    "controller",
+    "config_servers",
+    "config_db",
+    "reporting_db",
+    "mongo",
+    "redis",
+    "users_auth",
+    "web",
+)
+# keys of a clusters[] entry that override the same `site` key (cluster_cidr falls back to site.cluster_cidr)
+CLUSTER_SITE_KEYS = ("public_hostname", "cluster_cidr", "vip")
 PRESET_PREFIX = "preset:"
 DEFAULT_MONGO_REPLSET = "rs0"
 DEFAULT_REDIS_MASTER_NAME = "mymaster"
@@ -241,7 +256,8 @@ class SiteModel:
     hosts: list[Host]
     cluster: dict  # effective cluster (single: synthesised), plain dicts and lists
     options: dict
-    cluster_name: str = "default"
+    cluster_name: str = DEFAULT_CLUSTER_NAME
+    cluster_names: list = field(default_factory=list)  # every cluster of the answer file (v1: ["default"])
     host_by_name: dict = field(default_factory=dict)
 
     def host(self, name: str) -> Host | None:
@@ -313,8 +329,92 @@ def effective_cluster(answer: dict, host_names: list[str], mode: str) -> dict:
     }
 
 
-def build_model(answer: dict, catalog: Catalog | None = None) -> SiteModel:
-    """Answer dict -> SiteModel. Tolerant: skips malformed hosts, never raises."""
+def is_v2(answer: Any) -> bool:
+    """True for a schema v2 answer (clusters[] instead of cluster)."""
+    return (
+        isinstance(answer, dict)
+        and answer.get("schema_version") == 2
+        and not isinstance(answer.get("schema_version"), bool)
+    )
+
+
+def answer_clusters(answer: dict) -> list[dict]:
+    """The dict entries of clusters[] (schema v2). Empty for v1 or a malformed value."""
+    raw = answer.get("clusters") if is_v2(answer) else None
+    return [c for c in raw if isinstance(c, dict)] if isinstance(raw, list) else []
+
+
+def cluster_label(cluster: dict, index: int) -> str:
+    """clusters[].name, or c<N> when the name is missing (validate.py reports the missing name)."""
+    name = cluster.get("name")
+    return name if isinstance(name, str) and name else f"c{index + 1}"
+
+
+def cluster_slice(answer: dict, cluster: dict) -> dict:
+    """One clusters[] entry -> a v1-style answer (site, cluster, hosts) so every v1 rule and builder is reused.
+
+    site.public_hostname, site.cluster_cidr and site.vip are overridden by the cluster's own values;
+    cluster_cidr, public_hostname and vip fall back to the site values when the cluster has none.
+    """
+    site = dict(answer.get("site")) if isinstance(answer.get("site"), dict) else {}
+    for key in CLUSTER_SITE_KEYS:
+        if cluster.get(key) is not None:
+            site[key] = cluster[key]
+    out: dict[str, Any] = {
+        "schema_version": 1,
+        "site": site,
+        "cluster": {k: cluster[k] for k in CLUSTER_SECTION_KEYS if k in cluster},
+        "hosts": cluster.get("hosts") if isinstance(cluster.get("hosts"), list) else [],
+    }
+    if "options" in answer:
+        out["options"] = answer["options"]
+    return out
+
+
+def cluster_slices(answer: dict) -> list[tuple[str, dict]]:
+    """[(cluster name, v1-style answer)] for every cluster. v1 answers give [("default", answer)]."""
+    if not is_v2(answer):
+        return [(DEFAULT_CLUSTER_NAME, answer)]
+    return [(cluster_label(c, i), cluster_slice(answer, c)) for i, c in enumerate(answer_clusters(answer))]
+
+
+def find_node_cluster(answer: dict, node_name: str | None) -> str | None:
+    """Name of the cluster that lists node_name in hosts[] (v1: "default"). None when not found."""
+    if node_name is None:
+        return None
+    for name, sl in cluster_slices(answer):
+        hosts = sl.get("hosts")
+        if isinstance(hosts, list) and any(isinstance(h, dict) and h.get("name") == node_name for h in hosts):
+            return name
+    return None
+
+
+def build_model(answer: dict, catalog: Catalog | None = None, cluster: str | None = None) -> SiteModel:
+    """Answer dict -> SiteModel. Tolerant: skips malformed hosts, never raises.
+
+    schema v2: the model describes ONE cluster (`cluster` = its name, default the first). Every VM only
+    configures its own cluster; the other clusters are independent (own Config DB, Mongo, Redis).
+    """
+    sv = answer.get("schema_version")
+    sv = sv if isinstance(sv, int) and not isinstance(sv, bool) else None
+    names = [DEFAULT_CLUSTER_NAME]
+    chosen = DEFAULT_CLUSTER_NAME
+    if is_v2(answer):
+        slices = cluster_slices(answer)
+        names = [n for n, _ in slices] or [DEFAULT_CLUSTER_NAME]
+        pick = next(((n, sl) for n, sl in slices if n == cluster), None) or (slices[0] if slices else None)
+        if pick is not None:
+            chosen, answer = pick
+        else:
+            answer = {"schema_version": 1, "site": answer.get("site"), "hosts": []}
+    model = _build_model_v1(answer)
+    model.schema_version = sv
+    model.cluster_name = chosen
+    model.cluster_names = names
+    return model
+
+
+def _build_model_v1(answer: dict) -> SiteModel:
     site = answer.get("site") if isinstance(answer.get("site"), dict) else {}
     raw_hosts = answer.get("hosts") if isinstance(answer.get("hosts"), list) else []
     hosts: list[Host] = []

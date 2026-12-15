@@ -1,0 +1,180 @@
+---
+# Two clusters in one site (schema_version 2, clusters[]). Each cluster has its own Config DB, Mongo, Redis
+# and Config Servers, and cluster-join runs once per cluster (bp-cluster-join --cluster c1 / c2).
+# Source: docs/design.md "확장 (30대 이상, 다중 클러스터, 증설)" > "응답 파일: clusters[]".
+# Rules: host names, IPs, VIPs and virtual_router_id must differ between clusters (V-29); a host belongs to one
+# cluster (V-30). Secrets are derived per cluster from the site passphrase (info "bp-deploy/v2/<cluster>/<item>").
+# cluster_cidr, public_hostname and vip are per cluster (cluster_cidr and public_hostname fall back to `site`).
+schema_version: 2
+site:
+  name: acme-seoul
+  mode: ha
+  bp_version: 5.x.y
+  timezone: UTC
+  domain: bp.local
+  ntp_servers:
+    - 10.0.6.1
+  dns_servers:
+    - 10.0.6.2
+  interface: auto
+clusters:
+  - name: c1
+    topology: ha6-lab
+    controller: c1-db1
+    public_hostname: cc1.example.com
+    cluster_cidr: 10.0.6.0/24
+    vip:
+      address: 10.0.6.100
+      virtual_router_id: 51
+    config_servers:
+      - c1-app1
+      - c1-app2
+      - c1-db1
+    config_db:
+      master: c1-db1
+      slave: c1-db2
+    reporting_db:
+      master: c1-db1
+      slave: c1-db2
+    mongo:
+      replset: rs0
+      members:
+        - c1-db2
+        - c1-db1
+      arbiter: c1-app1
+    redis:
+      master_name: mymaster
+      master: c1-db1
+      replica: c1-db2
+      sentinels:
+        - c1-db1
+        - c1-db2
+        - c1-app1
+    users_auth:
+      - c1-app1
+      - c1-app2
+      - c1-db1
+    web:
+      - c1-app1
+      - c1-app2
+    hosts:
+      - name: c1-app1
+        ip: 10.0.6.11
+        prefix: 24
+        gateway: 10.0.6.1
+        roles: []
+        bp_components: preset:app
+      - name: c1-app2
+        ip: 10.0.6.12
+        prefix: 24
+        gateway: 10.0.6.1
+        roles: []
+        bp_components: preset:app
+      - name: c1-db1
+        ip: 10.0.6.13
+        prefix: 24
+        gateway: 10.0.6.1
+        roles: []
+        bp_components:
+          - Aggregator
+      - name: c1-db2
+        ip: 10.0.6.14
+        prefix: 24
+        gateway: 10.0.6.1
+        roles: []
+        bp_components:
+          - Scheduler
+      - name: c1-rtp1
+        ip: 10.0.6.15
+        prefix: 24
+        gateway: 10.0.6.1
+        roles:
+          - rtp
+        bp_components: preset:rtp
+      - name: c1-rtp2
+        ip: 10.0.6.16
+        prefix: 24
+        gateway: 10.0.6.1
+        roles:
+          - rtp
+        bp_components: preset:rtp
+  - name: c2
+    topology: ha6-lab
+    controller: c2-db1
+    public_hostname: cc2.example.com
+    cluster_cidr: 10.0.7.0/24
+    vip:
+      address: 10.0.7.100
+      virtual_router_id: 52
+    config_servers:
+      - c2-app1
+      - c2-app2
+      - c2-db1
+    config_db:
+      master: c2-db1
+      slave: c2-db2
+    reporting_db:
+      master: c2-db1
+      slave: c2-db2
+    mongo:
+      replset: rs0
+      members:
+        - c2-db2
+        - c2-db1
+      arbiter: c2-app1
+    redis:
+      master_name: mymaster
+      master: c2-db1
+      replica: c2-db2
+      sentinels:
+        - c2-db1
+        - c2-db2
+        - c2-app1
+    users_auth:
+      - c2-app1
+      - c2-app2
+      - c2-db1
+    web:
+      - c2-app1
+      - c2-app2
+    hosts:
+      - name: c2-app1
+        ip: 10.0.7.11
+        prefix: 24
+        gateway: 10.0.7.1
+        roles: []
+        bp_components: preset:app
+      - name: c2-app2
+        ip: 10.0.7.12
+        prefix: 24
+        gateway: 10.0.7.1
+        roles: []
+        bp_components: preset:app
+      - name: c2-db1
+        ip: 10.0.7.13
+        prefix: 24
+        gateway: 10.0.7.1
+        roles: []
+        bp_components:
+          - Aggregator
+      - name: c2-db2
+        ip: 10.0.7.14
+        prefix: 24
+        gateway: 10.0.7.1
+        roles: []
+        bp_components:
+          - Scheduler
+      - name: c2-rtp1
+        ip: 10.0.7.15
+        prefix: 24
+        gateway: 10.0.7.1
+        roles:
+          - rtp
+        bp_components: preset:rtp
+      - name: c2-rtp2
+        ip: 10.0.7.16
+        prefix: 24
+        gateway: 10.0.7.1
+        roles:
+          - rtp
+        bp_components: preset:rtp

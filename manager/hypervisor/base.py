@@ -47,7 +47,14 @@ class VmSpec:
     full_copy: bool
     placement: dict[str, Any] = field(default_factory=dict)
     image_ref: str = ""
-    seed_iso: bytes | None = None
+    seed_iso: bytes | None = field(default=None, repr=False)  # the ISO may hold the site passphrase (D-43)
+    # VMware only (stage 3). input_mode: how the VM gets its input: ovf_properties (vCenter), seed_iso, guestinfo.
+    topology: str = ""
+    # add-node: catalog slot this server copies. Deployment option and guestinfo marker use it (the new slot has none).
+    template: str = ""
+    input_mode: str = "seed_iso"
+    # OVF property values or guestinfo.bp.<key> values (keys like "bp.hostname"). May hold the site passphrase.
+    properties: dict[str, str] = field(default_factory=dict, repr=False)
 
 
 @dataclass
@@ -58,6 +65,7 @@ class CreatedResource:
     name: str
     ref: str  # id given by the hypervisor (deletion uses ref, never the name)
     location: str
+    instance_uuid: str = ""  # VMware vm only: config.instanceUuid, checked with ref before Destroy
 
 
 ProgressFn = Callable[[int, str], None]
@@ -65,6 +73,11 @@ ProgressFn = Callable[[int, str], None]
 
 class Hypervisor(ABC):
     config: HypervisorConfig
+    # False for VMware: the OVA is sent with every VM (ImportVApp), nothing stays on the host between VMs.
+    uploads_image: bool = True
+    supports_anti_affinity: bool = False
+    # Set by the caller before create_vm to get byte-level progress (percent, step text) inside one VM.
+    on_progress: ProgressFn | None = None
 
     @abstractmethod
     def probe_fingerprint(self) -> tuple[str, str]:
@@ -98,6 +111,10 @@ class Hypervisor(ABC):
         """Reference passed to create_vm as VmSpec.image_ref (a path for KVM). Optional override."""
         return f"{target}/{sha256}"
 
+    def register_local_image(self, local_path: str, target: str, sha256: str) -> str:
+        """For hypervisors with uploads_image False: check the local file and return the image_ref for create_vm."""
+        return self.image_location(target, sha256)
+
     @abstractmethod
     def create_vm(self, spec: VmSpec, on_created: Callable[[CreatedResource], None]) -> str:
         """Create disks and the VM and return the VM ref.
@@ -114,6 +131,13 @@ class Hypervisor(ABC):
         """
         return []
 
+    def create_anti_affinity_rule(self, cluster: str, name: str, vm_refs: list[str]) -> CreatedResource:
+        """VM-VM separation rule (vCenter DRS). Optional; only when supports_anti_affinity."""
+        raise NotImplementedError
+
+    def detach_seed_iso(self, vm_ref: str, iso_ref: str) -> None:  # noqa: B027 - optional hook
+        """Eject the seed ISO from the VM's CD-ROM so the file can be deleted (it may hold the passphrase, D-43)."""
+
     @abstractmethod
     def power_on(self, ref: str) -> None: ...
 
@@ -126,8 +150,12 @@ class Hypervisor(ABC):
         """IP seen by the hypervisor (virsh domifaddr, VMware Tools), or None."""
 
     @abstractmethod
-    def delete_resource(self, kind: str, ref: str) -> None:
-        """Delete one resource found by ref. Called only for ledger entries after confirmation."""
+    def delete_resource(self, kind: str, ref: str, instance_uuid: str = "", name: str = "") -> None:
+        """Delete one resource found by ref. Called only for ledger entries after confirmation.
+
+        For a VM, implementations that can (VMware) also compare instance_uuid and name with the object behind ref and
+        raise ManagerError instead of destroying a different VM that got the same ref.
+        """
 
     def close(self) -> None:  # noqa: B027 - optional hook
         """Release connections."""

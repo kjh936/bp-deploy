@@ -76,19 +76,14 @@ def test_unreachable(client, project, farm):
     assert e["code"] == "hypervisor_unreachable" and "10.0.0.5:22" in e["message"] and e["hint"]
 
 
-def test_vmware_hypervisors_not_yet_available(tmp_path):
-    from fastapi.testclient import TestClient
+def test_default_factory_builds_vmware_classes():
+    from manager.hypervisor import default_factory
+    from manager.hypervisor.base import HypervisorConfig
+    from manager.hypervisor.vmware import VmwareHypervisor
 
-    from manager.app import create_app
-
-    from .conftest import PORT, TOKEN
-
-    c = TestClient(
-        create_app(TOKEN, PORT, tmp_path / "l"), base_url=f"http://127.0.0.1:{PORT}", headers={"X-BP-Token": TOKEN}
-    )
-    c.post("/api/projects", json={"name": "p", "folder": str(tmp_path / "p")})
-    c.post("/api/hypervisors", json={**KVM, "kind": "vcenter", "port": 443})
-    assert c.post("/api/hypervisors/vcenter-01/test").status_code == 501
+    for kind in ("esxi", "vcenter"):
+        hv = default_factory(HypervisorConfig("h", kind, "10.0.0.9", 443, "root"), "pw")
+        assert isinstance(hv, VmwareHypervisor) and hv.uploads_image is False
 
 
 def test_delete_and_in_use(client, project):

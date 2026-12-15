@@ -1,23 +1,8 @@
 ---
 # J70 hc-checklist: write the checklist, show it, then stop and wait for the operator (state waiting_operator, exit code 7).
 # Not an error: the bp_state callback turns the [W7] marker into exit code 7. A completed run (J90 done) does not stop again.
-- name: Write the H&C checklist
-  ansible.builtin.template:
-    src: hc-checklist.md.j2
-    dest: "{{ bp_join_hc_checklist_file }}"
-    mode: "0644"
-  when: not ansible_check_mode
-
-- name: Read the checklist back for the console
-  ansible.builtin.slurp:
-    src: "{{ bp_join_hc_checklist_file }}"
-  register: bp_join_hc_checklist_text
-  when: not ansible_check_mode
-
-- name: Show the checklist
-  ansible.builtin.debug:
-    msg: "{{ (bp_join_hc_checklist_text.content | b64decode).splitlines() }}"
-  when: not ansible_check_mode
+- name: Write and show the H&C checklist
+  ansible.builtin.import_tasks: write.yml
 
 - name: Read the J90 state to see whether the operator already confirmed once
   ansible.builtin.slurp:

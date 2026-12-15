@@ -44,6 +44,8 @@ def apply_patch(doc: dict, patch: dict | None) -> dict:
                 cur.pop(last, None)
             else:
                 del cur[last]
+        elif isinstance(cur, list) and last == len(cur):
+            cur.append(value)  # index == length appends (e.g. hosts[16] adds a 17th host)
         else:
             cur[last] = value
     return out

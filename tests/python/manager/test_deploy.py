@@ -170,14 +170,15 @@ def test_upload_failure_fails_the_job_and_leaves_the_image_entry_as_creating(cli
     assert [(r["kind"], r["state"]) for r in ledger(client)["resources"]] == [("image", "creating")]
 
 
-def test_vmware_deploy_is_not_implemented_yet(client, ready, project):
+def test_kvm_and_vmware_cannot_be_mixed_in_one_deploy(client, ready, project):
     client.post("/api/hypervisors", json={"kind": "vcenter", "address": "vc", "username": "u", "password": "p"})
     fp = client.post("/api/hypervisors/vcenter-01/test").json()["fingerprint"]
     client.post("/api/hypervisors/vcenter-01/trust", json={"fingerprint": fp})
     servers = client.get("/api/project").json()["servers"]
     servers[0]["hypervisor_id"] = "vcenter-01"
     client.put("/api/project/servers", json=servers)
-    assert client.post("/api/deploy").status_code == 501
+    r = client.post("/api/deploy")
+    assert r.status_code == 422 and r.json()["error"]["code"] == "mixed_hypervisors"
 
 
 @pytest.mark.parametrize(("change", "code"), [({"image": {"path": "/nope.qcow2"}}, "no_image"), ({"image": {"path": __file__}}, "bad_image")])
@@ -404,11 +405,6 @@ def test_cleanup_preview_input_errors(client, app, ready):
     assert client.post("/api/deploy/cleanup/preview", json={"mode": "x"}).status_code == 400
     assert client.post("/api/deploy/cleanup/preview", json={"mode": "recreate_vm"}).status_code == 400
     assert client.post("/api/deploy/cleanup/preview", json={"mode": "recreate_vm", "slot": "nope"}).status_code == 404
-
-
-def test_cleanup_and_retry_stay_501_until_stage_3(client, ready):
-    assert client.post("/api/deploy/cleanup", json={"confirm_id": "c-x"}).status_code == 501
-    assert client.post("/api/deploy/vms/db1/retry").status_code == 501
 
 
 def test_status_before_any_deploy_is_empty(client, ready):
