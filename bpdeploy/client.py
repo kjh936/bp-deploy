@@ -399,7 +399,7 @@ class KvmSshDeleter:
                 paths.add(m.group(1).rstrip("/") or "/")
         return paths
 
-    def delete(self, kind: str, ref: str) -> None:
+    def delete(self, kind: str, ref: str, instance_uuid: str | None = None, name: str | None = None) -> None:
         if kind == "vm":
             if not re.fullmatch(r"[0-9a-fA-F-]{8,}", ref):
                 raise DeleteError("VM 참조(ref)가 libvirt UUID 형식이 아니어서 삭제하지 않습니다.")
@@ -421,7 +421,7 @@ class KvmSshDeleter:
 
 
 class ExecDeleter:
-    """Hands the deletion to an external helper: `<command...> delete <hypervisor_id> <kind> <ref>`.
+    """Hands the deletion to an external helper: `<command...> delete <hypervisor_id> <kind> <ref> [--instance-uuid U] [--name N]`.
 
     Exit code 0 = deleted (or already gone). The helper owns the hypervisor login (vCenter/ESXi through the
     manager's pyVmomi code, govc, ...). No password is passed here: the helper asks for it itself.
@@ -436,8 +436,13 @@ class ExecDeleter:
             )
         self.command, self.hypervisor_id, self.run = command, hypervisor_id, run or default_run
 
-    def delete(self, kind: str, ref: str) -> None:
-        rc, _, err = self.run([*self.command, "delete", self.hypervisor_id, kind, ref])
+    def delete(self, kind: str, ref: str, instance_uuid: str | None = None, name: str | None = None) -> None:
+        cmd = [*self.command, "delete", self.hypervisor_id, kind, ref]
+        if instance_uuid:
+            cmd += ["--instance-uuid", instance_uuid]
+        if name:
+            cmd += ["--name", name]
+        rc, _, err = self.run(cmd)
         if rc != 0:
             raise DeleteError(
                 f"삭제 도우미가 실패했습니다(종료 코드 {rc}). " + (err.strip().splitlines() or [""])[-1][:200]
@@ -590,7 +595,12 @@ def cleanup_main(args: argparse.Namespace, *, deleters: dict[str, Any] | None = 
                 raise DeleteError(
                     f"하이퍼바이저 '{r.get('hypervisor_id')}'의 삭제 방법이 --hypervisors 파일에 없습니다."
                 )
-            deleter.delete(str(r["kind"]), str(r["ref"]))
+            deleter.delete(
+                str(r["kind"]),
+                str(r["ref"]),
+                instance_uuid=str(r["instance_uuid"]) if r.get("instance_uuid") else None,
+                name=str(r["name"]) if r.get("name") else None,
+            )
         except DeleteError as exc:
             r["state"] = "delete_failed"
             print(f"{label}: 삭제 실패 - {exc}")

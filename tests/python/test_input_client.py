@@ -276,7 +276,7 @@ class FakeDeleter:
         self.calls: list[tuple[str, str]] = []
         self.fail_on = fail_on
 
-    def delete(self, kind: str, ref: str) -> None:
+    def delete(self, kind: str, ref: str, instance_uuid: str | None = None, name: str | None = None) -> None:
         self.calls.append((kind, ref))
         if kind == self.fail_on:
             raise client.DeleteError("실패 시험")
@@ -430,11 +430,16 @@ def test_exec_deleter_contract() -> None:
 
     def run(cmd: Any) -> tuple[int, str, str]:
         seen.append(list(cmd))
-        return (0, "", "") if cmd[-1] == "vm-1" else (3, "", "boom\nlast line")
+        return (0, "", "") if "vm-1" in cmd else (3, "", "boom\nlast line")
 
     d = client.ExecDeleter(["helper", "--x"], "vc-01", run)
     d.delete("vm", "vm-1")
     assert seen == [["helper", "--x", "delete", "vc-01", "vm", "vm-1"]]
+    seen.clear()
+    d.delete("vm", "vm-1", instance_uuid="uuid-1", name="bp-rtp3")
+    assert seen == [
+        ["helper", "--x", "delete", "vc-01", "vm", "vm-1", "--instance-uuid", "uuid-1", "--name", "bp-rtp3"]
+    ]
     with pytest.raises(client.DeleteError, match="last line"):
         d.delete("vm", "vm-2")
 
