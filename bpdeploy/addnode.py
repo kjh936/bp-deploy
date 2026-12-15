@@ -13,7 +13,7 @@ Public API:
     check_add_node(paths, targets, answer, *, current=None, controller=None, image_release_file=None,
                    placement=None, catalog=None, run=None) -> list[Finding]
     refresh_inventory(paths, answer, node_name, catalog=None, *, dest=None, targets=()) -> None
-    read_pending(paths) / clear_pending(paths)   targets of an add-node that started but did not finish
+    read_pending_doc / add_pending / mark_done / abandon   add-node-pending.json {pending, done, updated_at}
     read_remote_image_release(ip, key_file, user, run=None) -> dict | None
 """
 
@@ -22,10 +22,12 @@ from __future__ import annotations
 import json
 import subprocess
 from collections.abc import Callable, Sequence
+from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
 
+from .errors import EXIT_NO_INPUT, BpError
 from .fsutil import atomic_write
 from .inventory import ANSIBLE_USER, SSH_KEY_FILE, build_files, write_inventory
 from .model import Catalog, build_model, find_node_cluster, load_catalog
@@ -35,6 +37,7 @@ from .validate import (
     ERROR,
     WARN,
     Finding,
+    _strip_hosts,
     validate_add_node,
     validate_answer,
     validate_placement,
@@ -157,23 +160,126 @@ def has_error(findings: list[Finding]) -> bool:
 
 
 PENDING_FILE = "add-node-pending.json"
+JOINED_MARKER = "/var/lib/bp-deploy/markers/cluster-joined"
+
+
+def _names(doc: object, key: str) -> list[str]:
+    value = doc.get(key) if isinstance(doc, dict) else None
+    return [n for n in value if isinstance(n, str)] if isinstance(value, list) else []
+
+
+def read_pending_doc(paths: Paths) -> tuple[list[str], list[str]]:
+    """(pending, done) of add-node-pending.json. The old format {"targets": [...]} counts as pending."""
+    try:
+        doc = json.loads((paths.etc / PENDING_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return [], []
+    pending = _names(doc, "pending") + [n for n in _names(doc, "targets") if n not in _names(doc, "pending")]
+    done = _names(doc, "done")
+    return [n for n in pending if n not in done], done
 
 
 def read_pending(paths: Paths) -> list[str]:
     """Targets of an add-node whose inventory was written but whose playbook did not finish (a retry is allowed)."""
-    try:
-        doc = json.loads((paths.etc / PENDING_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    names = doc.get("targets") if isinstance(doc, dict) else None
-    return [n for n in names if isinstance(n, str)] if isinstance(names, list) else []
+    return read_pending_doc(paths)[0]
+
+
+def read_done(paths: Paths) -> list[str]:
+    """Targets whose add-node finished (playbook rc 0 or 7)."""
+    return read_pending_doc(paths)[1]
+
+
+def _write_pending_doc(paths: Paths, pending: Sequence[str], done: Sequence[str]) -> None:
+    doc = {
+        "pending": list(dict.fromkeys(pending)),
+        "done": list(dict.fromkeys(done)),
+        "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    atomic_write(paths.etc / PENDING_FILE, json.dumps(doc, ensure_ascii=False) + "\n", 0o600)
+
+
+def add_pending(paths: Paths, targets: Sequence[str]) -> None:
+    """Merge targets into `pending` (others are kept). Call BEFORE the answer file and inventory are rewritten."""
+    pending, done = read_pending_doc(paths)
+    _write_pending_doc(paths, [*pending, *(t for t in targets if t not in done)], done)
+
+
+def mark_done(paths: Paths, targets: Sequence[str]) -> None:
+    """Move targets from `pending` to `done` (add-node playbook ended with 0 or 7)."""
+    pending, done = read_pending_doc(paths)
+    _write_pending_doc(paths, [p for p in pending if p not in targets], [*done, *targets])
 
 
 def clear_pending(paths: Paths) -> None:
-    try:
-        (paths.etc / PENDING_FILE).unlink()
-    except OSError:
-        pass
+    """Kept for compatibility: the file is now only changed through add_pending/mark_done/abandon."""
+    mark_done(paths, read_pending(paths))
+
+
+def has_joined_marker(ip: str, key_file: str = SSH_KEY_FILE, user: str = ANSIBLE_USER, run: Run | None = None) -> bool:
+    """True only when the cluster-joined marker is confirmed on the server. Unreachable counts as no marker."""
+    cmd = [
+        "ssh",
+        "-i",
+        key_file,
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+        "-o",
+        "ConnectTimeout=10",
+        f"{user}@{ip}",
+        "test",
+        "-e",
+        JOINED_MARKER,
+    ]
+    rc, _ = (run or default_run)(cmd)
+    return rc == 0
+
+
+def abandon(
+    paths: Paths, name: str, node_name: str, catalog: Catalog | None = None, run: Run | None = None
+) -> Finding | None:
+    """Give up an unfinished add-node of `name` (D-80). Returns a V-27 Finding when refused, None when done.
+
+    Allowed only when `name` is in `pending` and has no cluster-joined marker. Removes the host from the
+    controller's answer.yaml, inventory, group_vars and host_vars, then from `pending`. Other servers are untouched.
+    """
+    cat = catalog if catalog is not None else load_catalog()
+    pending, done = read_pending_doc(paths)
+    if name not in pending:
+        why = "이미 끝난 증설이라" if name in done else "증설 대기(pending) 목록에 없어"
+        return Finding(
+            "V-27",
+            ERROR,
+            f"hosts.{name}",
+            f"{name}은(는) {why} 포기할 수 없습니다.",
+            "끝나지 않은 --add-node 대상만 포기할 수 있습니다.",
+            node=name,
+        )
+    answer = yaml.safe_load((paths.etc / "answer.yaml").read_text(encoding="utf-8"))
+    if not isinstance(answer, dict):
+        raise BpError(
+            EXIT_NO_INPUT, "answer.yaml을 읽지 못했습니다.", "컨트롤러의 /etc/bp-deploy/answer.yaml을 확인하세요."
+        )
+    cluster = find_node_cluster(answer, name)
+    if cluster is not None:
+        host = build_model(answer, cat, cluster).host(name)
+        gv = _group_vars(paths)
+        key = gv.get("ansible_ssh_private_key_file") or SSH_KEY_FILE
+        user = gv.get("ansible_user") or ANSIBLE_USER
+        if host is not None and has_joined_marker(host.ip, key, user, run):
+            return Finding(
+                "V-27",
+                ERROR,
+                f"hosts.{name}",
+                f"{name}에 이미 cluster-joined 표식이 있어 포기할 수 없습니다(클러스터에 들어간 서버).",
+                "이미 들어간 서버는 증설을 다시 실행해 마무리하세요(--add-node).",
+                node=name,
+            )
+        answer = _strip_hosts(answer, {name})
+        refresh_inventory(paths, answer, node_name, cat)
+    _write_pending_doc(paths, [p for p in pending if p != name], done)
+    return None
 
 
 def refresh_inventory(
@@ -183,7 +289,6 @@ def refresh_inventory(
     catalog: Catalog | None = None,
     *,
     dest: Path | None = None,
-    targets: Sequence[str] = (),
 ) -> None:
     """Store the updated answer file and rebuild inventory, group_vars and host_vars for the controller.
 
@@ -215,5 +320,4 @@ def refresh_inventory(
         write_inventory(dest, files, None)
         return
     atomic_write(paths.etc / "answer.yaml", yaml.safe_dump(answer, **dump), 0o600)
-    atomic_write(paths.etc / PENDING_FILE, json.dumps({"targets": list(targets)}) + "\n", 0o600)
     write_inventory(paths.etc, files, None)

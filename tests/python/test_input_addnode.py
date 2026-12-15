@@ -357,8 +357,11 @@ def test_retry_after_failed_playbook_is_allowed(ctl: dict[str, Path], monkeypatc
     monkeypatch.setenv("FAKE_RC", "0")
     time.sleep(0.2)  # report.json of the failed run must not look fresh
     assert run_add(ctl) == 0  # same command again: answer.yaml now has the target, the marker allows the retry
-    assert not (ctl["etc"] / "add-node-pending.json").exists()
-    assert run_add(ctl) == 2  # finished: the target is now an existing host
+    doc = json.loads((ctl["etc"] / "add-node-pending.json").read_text())
+    assert doc["pending"] == [] and doc["done"] == ["bp-rtp3"] and doc["updated_at"]
+    ctl["out"].unlink()
+    assert run_add(ctl) == 0  # finished: nothing runs again
+    assert not ctl["out"].exists()
 
 
 def test_check_mode_uses_a_temp_inventory_and_keeps_controller_files(ctl: dict[str, Path]) -> None:
@@ -385,3 +388,87 @@ def test_v2_target_must_belong_to_controllers_cluster() -> None:
     msgs = [f.message for f in other if f.rule_id == "V-27"]
     assert any("c2-rtp9" in m and "클러스터" in m for m in msgs)
     assert not any("c1-rtp9" in m for m in msgs)
+
+
+# ---------------------------------------------------------------- QA round 2: pending/done, abandon (D-79, D-80)
+
+
+def pending_doc(ctl: dict[str, Path]) -> dict:
+    return json.loads((ctl["etc"] / "add-node-pending.json").read_text())
+
+
+def test_pending_written_before_inventory_and_merged(ctl: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    (ctl["etc"] / "add-node-pending.json").write_text(json.dumps({"pending": ["other"], "done": ["old"]}))
+    order: list[str] = []
+    real_refresh = addnode.refresh_inventory
+
+    def spy(*a: Any, **k: Any) -> None:
+        order.append("refresh:" + ",".join(pending_doc(ctl)["pending"]))
+        real_refresh(*a, **k)
+
+    monkeypatch.setattr(addnode, "refresh_inventory", spy)
+    monkeypatch.setenv("FAKE_RC", "2")
+    assert run_add(ctl) != 0
+    assert order == ["refresh:other,bp-rtp3"]  # pending already held the target when the inventory was rewritten
+    doc = pending_doc(ctl)
+    assert doc["pending"] == ["other", "bp-rtp3"] and doc["done"] == ["old"]
+    assert (ctl["etc"] / "add-node-pending.json").stat().st_mode & 0o777 == 0o600
+
+
+def test_old_pending_format_is_read_as_pending(ctl: dict[str, Path]) -> None:
+    (ctl["etc"] / "add-node-pending.json").write_text(json.dumps({"targets": ["bp-rtp3"]}))
+    assert addnode.read_pending(Paths(etc=ctl["etc"])) == ["bp-rtp3"]
+
+
+def test_rc7_counts_as_done(ctl: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FAKE_RC", "7")
+    state = ctl["var"] / "state"
+    monkeypatch.setattr(cli.runner_mod, "translate_exit", lambda *a, **k: cli.runner_mod.Outcome(7))
+    assert run_add(ctl) == 7
+    assert pending_doc(ctl)["done"] == ["bp-rtp3"] and pending_doc(ctl)["pending"] == []
+    assert state.exists()
+
+
+def test_all_targets_done_prints_and_skips(ctl: dict[str, Path], capsys: pytest.CaptureFixture) -> None:
+    (ctl["etc"] / "add-node-pending.json").write_text(json.dumps({"pending": [], "done": ["bp-rtp3"]}))
+    assert run_add(ctl) == 0
+    assert "이미 끝남" in capsys.readouterr().out
+    assert not ctl["out"].exists()
+
+
+def failed_add(ctl: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FAKE_RC", "2")
+    assert run_add(ctl) != 0
+
+
+def test_abandon_removes_pending_target(ctl: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    failed_add(ctl, monkeypatch)
+    calls: list[list[str]] = []
+    monkeypatch.setattr(addnode, "default_run", lambda cmd: calls.append(list(cmd)) or (255, ""))
+    assert cli.cluster_join_main(["--abandon-add-node", "bp-rtp3"]) == 0
+    assert "bp-rtp3" not in [h["name"] for h in yaml.safe_load((ctl["etc"] / "answer.yaml").read_text())["hosts"]]
+    assert yaml.safe_load((ctl["etc"] / "answer.yaml").read_text()) == load_example("ha6-lab")
+    inv = yaml.safe_load((ctl["etc"] / "inventory.yml").read_text())["all"]
+    assert "bp-rtp3" not in inv["hosts"] and not (ctl["etc"] / "host_vars" / "bp-rtp3.yml").exists()
+    gv = yaml.safe_load((ctl["etc"] / "group_vars" / "all.yml").read_text())
+    assert "bp-rtp3" not in [h["name"] for h in gv["bp_hosts"]]
+    assert pending_doc(ctl)["pending"] == [] and pending_doc(ctl)["done"] == []
+    assert calls and "test" in calls[0] and calls[0][-1].endswith("cluster-joined")
+
+
+def test_abandon_refused_with_marker(
+    ctl: dict[str, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    failed_add(ctl, monkeypatch)
+    before = (ctl["etc"] / "answer.yaml").read_text()
+    monkeypatch.setattr(addnode, "default_run", lambda cmd: (0, ""))
+    assert cli.cluster_join_main(["--abandon-add-node", "bp-rtp3"]) == 2
+    assert "V-27" in capsys.readouterr().err
+    assert (ctl["etc"] / "answer.yaml").read_text() == before and pending_doc(ctl)["pending"] == ["bp-rtp3"]
+
+
+def test_abandon_refused_when_not_pending(ctl: dict[str, Path], capsys: pytest.CaptureFixture) -> None:
+    assert cli.cluster_join_main(["--abandon-add-node", "bp-rtp2"]) == 2
+    assert "V-27" in capsys.readouterr().err
+    (ctl["etc"] / "add-node-pending.json").write_text(json.dumps({"pending": [], "done": ["bp-rtp3"]}))
+    assert cli.cluster_join_main(["--abandon-add-node", "bp-rtp3"]) == 2

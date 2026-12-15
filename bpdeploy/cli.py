@@ -631,6 +631,10 @@ def _add_node_main(args: argparse.Namespace, force: list[str]) -> int:
         return EXIT_LOCKED
     tmp_dir: Path | None = None
     try:
+        done = addnode_mod.read_done(paths)
+        if all(t in done for t in targets):
+            print(f"이미 끝남: {', '.join(targets)}은(는) 증설이 끝난 서버입니다. 아무것도 실행하지 않았습니다.")
+            return EXIT_OK
         cat = load_catalog()
         findings = addnode_mod.check_add_node(
             paths,
@@ -679,15 +683,15 @@ def _add_node_main(args: argparse.Namespace, force: list[str]) -> int:
             if secrets.is_file():
                 extra["bp_join_secrets_file"] = str(secrets)
         else:
-            addnode_mod.refresh_inventory(paths, answer, node_name, cat, targets=targets)
+            # pending first: a crash between the writes must not leave the new answer without a retry marker
+            addnode_mod.add_pending(paths, targets)
+            addnode_mod.refresh_inventory(paths, answer, node_name, cat)
         cmd = runner_mod.playbook_command(
             cmd_paths, "add-node.yml", force=force, check=args.check, debug=args.debug, extra_vars=extra
         )
         env = runner_mod.playbook_env(paths, "add-node", started=started_iso, check=args.check)
         rc = runner_mod.run_playbook(cmd, env, paths.ansible_dir)
-        if rc == 0 and not args.check:
-            addnode_mod.clear_pending(paths)
-        return _finish(
+        code = _finish(
             paths,
             "add-node",
             rc,
@@ -696,6 +700,9 @@ def _add_node_main(args: argparse.Namespace, force: list[str]) -> int:
             check=args.check,
             default_hint="로그를 확인해 원인을 고친 뒤 같은 'bp-cluster-join --add-node'를 다시 실행하세요.",
         )
+        if code in (EXIT_OK, EXIT_OPERATOR) and not args.check:
+            addnode_mod.mark_done(paths, targets)  # 7 (operator check) is also finished for the joined servers
+        return code
     except BpError as exc:
         sys.stderr.write(exc.format() + "\n")
         return exc.code
@@ -705,6 +712,51 @@ def _add_node_main(args: argparse.Namespace, force: list[str]) -> int:
         if tmp_dir is not None:
             shutil.rmtree(tmp_dir, ignore_errors=True)
         lock.release()
+
+
+def _abandon_main(args: argparse.Namespace) -> int:
+    """bp-cluster-join --abandon-add-node NAME: drop an unfinished add-node target from the controller files (D-80)."""
+    name = args.abandon_add_node
+    if not re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?", name) or len(name) > 63:
+        return _usage_error(f"--abandon-add-node 이름이 올바르지 않습니다: {name}", "hosts[].name을 쓰세요.")
+    paths = runner_mod.Paths()
+    if args.etc_dir:
+        paths.etc = Path(args.etc_dir)
+    node_name = runner_mod.read_node_name(paths)
+    if node_name is None or not (paths.etc / "answer.yaml").is_file():
+        err = BpError(
+            EXIT_NO_INPUT,
+            f"{paths.etc}에서 컨트롤러의 answer.yaml 또는 노드 이름을 읽지 못했습니다.",
+            "증설을 시작한 컨트롤러에서 실행하세요.",
+        )
+        sys.stderr.write(err.format() + "\n")
+        return EXIT_NO_INPUT
+    lock = runner_mod.Lock(paths.lock)
+    if not lock.acquire():
+        sys.stderr.write(
+            BpError(
+                EXIT_LOCKED,
+                f"다른 bp-deploy 작업이 실행 중입니다({paths.lock} 잠금).",
+                "먼저 실행한 작업이 끝난 뒤 다시 실행하세요.",
+            ).format()
+            + "\n"
+        )
+        return EXIT_LOCKED
+    try:
+        finding = addnode_mod.abandon(paths, name, node_name, load_catalog())
+    except BpError as exc:
+        sys.stderr.write(exc.format() + "\n")
+        return exc.code
+    except Exception as exc:  # noqa: BLE001 - entry point maps everything to exit code 4
+        return _unexpected("bp-cluster-join", exc)
+    finally:
+        lock.release()
+    if finding is not None:
+        for line in format_findings([finding]):
+            sys.stderr.write(line + "\n")
+        return EXIT_VALIDATION
+    print(f"{name}의 증설을 포기했습니다. 컨트롤러 파일에서 뺐습니다. VM은 직접 지우세요.")
+    return EXIT_OK
 
 
 def cluster_join_main(argv: list[str] | None = None) -> int:
@@ -721,6 +773,11 @@ def cluster_join_main(argv: list[str] | None = None) -> int:
         default=[],
         metavar="NAME",
         help="운영 중인 클러스터에 새 서버 증설(여러 번 지정 가능). RTP처럼 짝이 없는 역할만",
+    )
+    parser.add_argument(
+        "--abandon-add-node",
+        metavar="NAME",
+        help="끝나지 않은 증설 대상을 컨트롤러 파일에서 뺌(표식이 없는 pending 서버만)",
     )
     parser.add_argument("--answer", metavar="FILE", help="--add-node: 새 서버를 넣은 응답 파일(기본: answer.yaml)")
     parser.add_argument("--image-release", metavar="FILE", help="--add-node: 새 이미지의 릴리스 파일(V-32)")
@@ -750,6 +807,10 @@ def cluster_join_main(argv: list[str] | None = None) -> int:
             "--cluster 이름이 올바르지 않습니다.", "응답 파일 clusters[].name과 같은 소문자 이름을 쓰세요."
         )
 
+    if args.abandon_add_node:
+        if args.add_node or args.confirm or from_step or args.local or args.cluster or args.check:
+            return _usage_error("--abandon-add-node는 다른 옵션과 함께 쓸 수 없습니다.", "포기만 따로 실행하세요.")
+        return _abandon_main(args)
     if args.add_node:
         if args.confirm or from_step or args.local or args.cluster:
             return _usage_error(
