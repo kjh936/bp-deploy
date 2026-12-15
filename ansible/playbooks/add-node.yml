@@ -1,0 +1,75 @@
+---
+# Add N+1 servers (rtp, screen, elastic, elastic-sync) to a running cluster (design "운영 중 서버 추가 (증설)", T-16).
+# Run from the controller by `bp-cluster-join --add-node <name>...`, which passes -e '{"bp_add_nodes": ["<name>", ...]}'.
+# The inventory already lists the new servers (the response file got them in hosts[]).
+#
+# What this playbook never does: restart or reconfigure a BP service of an existing server. Existing servers only get
+# /etc/hosts and the iptables rules rewritten (a changed iptables file reloads the firewall service, nothing else).
+# Steps (tags are step IDs; the state files are the same J00/J40/J50/J70 files as cluster-join, with playbook add-node):
+#   J00  V-27/V-32 checks (nothing is changed before they pass), preflight of the new servers, hosts/iptables of the others
+#   J40  common certificate on the new servers
+#   J50  start the BP services of the new servers, two at a time
+#   J70  H&C checklist of the new servers only (no waiting: registering is the last step, no J80/J90)
+# J60 does not exist here: web, vrrp and users-auth are refused by V-27.
+# Idempotent: a second run changes nothing (the new servers are started once, marker file).
+
+- name: J00 check the request (V-27, V-32) and name the new servers
+  hosts: bp_self
+  gather_facts: false
+  any_errors_fatal: true
+  vars_files:
+    - "{{ bp_join_secrets_file | default('/etc/bp-deploy/ansible-secrets.yml') }}"
+  roles:
+    - { role: bp_join_add_check, tags: [J00] }
+
+- name: J00 preflight on the new servers only
+  hosts: bp_add_targets
+  gather_facts: false
+  any_errors_fatal: true
+  vars_files:
+    - "{{ bp_join_secrets_file | default('/etc/bp-deploy/ansible-secrets.yml') }}"
+  roles:
+    - { role: bp_join_preflight, tags: [J00] }
+
+- name: J00 update /etc/hosts and iptables of the existing servers (no service restart)
+  hosts: all:!bp_add_targets
+  gather_facts: false
+  any_errors_fatal: true
+  roles:
+    - { role: bp_join_add_sync, tags: [J00] }
+
+- name: J40 common certificate on the new servers
+  hosts: bp_add_targets
+  gather_facts: false
+  any_errors_fatal: true
+  vars_files:
+    - "{{ bp_join_secrets_file | default('/etc/bp-deploy/ansible-secrets.yml') }}"
+  roles:
+    - { role: bp_join_users_auth, tags: [J40] }
+
+- name: J50 start the BP services of the new servers, two at a time
+  hosts: bp_add_targets
+  gather_facts: false
+  serial: "{{ bp_rtp_restart_batch | default(2) }}"
+  any_errors_fatal: true
+  tasks:
+    - name: Start the BP services of the new server once
+      ansible.builtin.import_role:
+        name: bp_join_bp_start
+        tasks_from: new_node.yml
+      tags: [J50]
+
+- name: J70 H&C checklist of the new servers
+  hosts: bp_self
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    bp_join_hc_checklist_hosts: "{{ bp_hosts | selectattr('name', 'in', bp_add_nodes) | list }}"
+    bp_join_hc_checklist_cluster_checks: false
+    bp_join_hc_checklist_file: "{{ bp_join_hc_checklist_var_dir }}/hc-checklist-add-node.md"
+  tasks:
+    - name: Write and show the H&C checklist of the new servers
+      ansible.builtin.import_role:
+        name: bp_join_hc_checklist
+        tasks_from: write.yml
+      tags: [J70]

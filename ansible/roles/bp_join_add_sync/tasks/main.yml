@@ -1,0 +1,29 @@
+---
+- name: Load the F10 defaults (hosts file path and entries)
+  ansible.builtin.include_vars:
+    file: "{{ bp_join_add_sync_identity_defaults }}"
+
+- name: Load the F30 defaults (rules file, catalog, test command)
+  ansible.builtin.include_vars:
+    file: "{{ bp_join_add_sync_firewall_defaults }}"
+
+- name: Write /etc/hosts with every host including the new servers
+  ansible.builtin.template:
+    src: "{{ bp_join_add_sync_hosts_template }}"
+    dest: "{{ bp_identity_hosts_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+    unsafe_writes: "{{ bp_identity_unsafe_writes }}"
+
+- name: Write the iptables rules (tested with iptables-restore --test before replacing)
+  ansible.builtin.template:
+    src: "{{ bp_join_add_sync_firewall_template }}"
+    dest: "{{ bp_firewall_rules_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+    backup: true
+    validate: "{{ bp_firewall_test_command }} %s"
+  notify: Reload iptables after add-node

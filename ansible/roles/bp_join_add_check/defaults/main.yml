@@ -1,0 +1,10 @@
+---
+# add-node input checks (design "운영 중 서버 추가 (증설)", V-27 and V-32). Source of the paired roles: catalog/roles.yaml `paired`.
+bp_join_add_check_catalog_dir: "{{ bp_catalog_dir | default(playbook_dir ~ '/../../catalog') }}"
+bp_join_add_check_catalog: "{{ lookup('ansible.builtin.file', bp_join_add_check_catalog_dir ~ '/roles.yaml') | from_yaml }}"
+# Roles a new server may have: the unpaired roles an answer file can give a host (hosts[].roles), plus base.
+# Other unpaired roles (web, vrrp, users-auth) come from the cluster section and would change other servers' settings.
+bp_join_add_check_allowed_roles: "{{ ['base'] + bp_join_add_check_catalog.host_assignable_roles }}"
+# Where the cluster and the node record their release (docs/contracts/state.md sections 4 and 5).
+bp_join_add_check_release_file: /etc/bp-deploy/cluster-release.json
+bp_join_add_check_image_release_file: /etc/bp-image-release
