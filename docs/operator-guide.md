@@ -195,7 +195,6 @@ bp-deploy-client --ovftool-batch --answer answer.yaml \
 | --- | --- |
 | `--shell sh\|cmd\|powershell` | 출력 형식. Windows 기본값은 powershell. 서버가 30대처럼 많으면 `sh`나 `powershell`을 씁니다(`cmd`는 한 줄 8191자 제한) |
 | `--cluster-network c1=<포트 그룹>` | 클러스터마다 다른 네트워크(여러 번 가능) |
-| `--passphrase-env [VAR]` | 암호문구를 환경 변수(기본 `BP_SITE_PASSPHRASE`)에서 읽어 넣는 줄을 만듭니다. 스크립트 파일에는 변수 **이름**만 들어가고 값은 들어가지 않습니다 |
 | `--power-on` | 배포 뒤 전원 켜기. 데이터 디스크를 추가해야 하면 쓰지 마세요 |
 | `--ssl-fingerprint <SHA1>` | 대상 인증서 지문(`--targetSSLThumbprint`) |
 | `--ovftool <경로>` | `ovftool` 실행 파일 경로 |
@@ -204,13 +203,11 @@ bp-deploy-client --ovftool-batch --answer answer.yaml \
 실행:
 
 ```bash
-read -rs BP_SITE_PASSPHRASE && export BP_SITE_PASSPHRASE   # --passphrase-env를 썼을 때만. 입력한 암호문구는 화면에 안 보임
 sh deploy.sh
 ```
 
 - `--target` URL에 비밀번호를 쓰지 마세요(쓰면 거절됩니다). `ovftool`이 명령마다 vCenter 비밀번호를 물어봅니다.
-- `--passphrase-env`를 쓰지 않으면 암호문구는 어디에도 들어가지 않으므로 seed ISO(`site-passphrase`)로 따로 전달해야 합니다.
-- 한 가지 주의: 암호문구는 `ovftool`이 도는 동안 설치 PC의 프로세스 목록에서 보일 수 있습니다. 공용 PC에서는 쓰지 마세요.
+- 암호문구는 스크립트에 들어가지 않습니다(명령줄에 넣으면 프로세스 목록에 보이기 때문, D-74). seed ISO(`site-passphrase`)로 따로 전달하거나 vCenter에서 VM의 vApp 옵션에 직접 입력하세요.
 - 사이트 코드(응답 파일을 gzip+base64한 문자열)가 길면 `WARN 사이트 코드가 ...자입니다`가 나옵니다. OVF 속성 길이 제한을 넘을 수 있으니 seed ISO 방식을 쓰세요. 사이트 코드만 보려면 `bp-deploy-client site-code --answer answer.yaml`.
 - `custom` 토폴로지는 슬롯을 알 수 없어 `--deploymentOption`이 빠집니다(`WARN ... custom`). OVA의 기본 배포 옵션이 쓰입니다.
 - 스크립트는 한 줄이라도 실패하면 거기서 멈춥니다. 어느 서버까지 만들어졌는지 vCenter에서 확인하고, 만들어진 VM은 지운 뒤 다시 실행하세요(`bp-deploy-client`는 이 경로에서 배포 기록 파일을 만들지 않습니다).

@@ -77,3 +77,5 @@
 - D-73 2026-12-15 [3단계 lead, qa HIGH] cluster-join이 시작된 뒤 슬롯 정리는 증설 도중 실패한 새 VM(ledger `added_by: add_node`, `add_node_done` 아님)만 허용 — 설계서 "배포 실패 시 정리"(join 뒤에는 이어서 하기만). 배포 관리자와 `bp-deploy-client cleanup --slot` 모두 적용.
 - D-74 2026-12-15 [3단계 lead, qa LOW] `bp-deploy-client --passphrase-env`를 없앰 — ovftool argv에 암호문구가 펼쳐져 프로세스 목록에 보임(CLAUDE.md 규칙 3). 암호문구는 seed ISO `site-passphrase`나 마법사 입력으로만. D-59의 해당 부분을 대체.
 - D-75 2026-12-15 [3단계 lead, qa MED] V-27 허용 역할은 Python(`validate_add_node`), 배포 관리자, playbook 모두 `base` + catalog `host_assignable_roles` 하나로 통일하고, 증설 대상은 현재 응답 파일에 없는 새 호스트이며 컨트롤러와 같은 클러스터여야 함(V-27).
+- D-76 2026-12-15 [3단계 cluster·input] "기존 서버" 판정: J90이 모든 노드에 `/var/lib/bp-deploy/markers/cluster-joined`를 남기고 add-node J00이 대상에서 이 파일을 찾으면 V-27로 멈춤. Python은 현재 answer.yaml에 이미 있는 대상을 거부하되, 끝나지 않은 증설 대상(`/etc/bp-deploy/add-node-pending.json`)은 다시 실행을 허용. `--add-node`는 사실상 `--answer`가 필요함.
+- D-77 2026-12-15 [3단계 manager] `bp-cluster-join --add-node`가 7(H&C 대기)로 끝나도 증설 완료(`add_node_done`)로 봄. 같은 서버로 `/api/add-node`를 다시 보내면 이어서 하기.

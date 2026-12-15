@@ -308,7 +308,7 @@ curl -k -sS -o /dev/null -w '%{http_code}\n' https://<VIP>/agentdesktop
 
 1. `bp-deploy-client --ovftool-batch --answer answer.yaml --ova <OVA> --target 'vi://<계정>@<vcenter>/<Datacenter>/host/<Cluster>' --datastore <ds> --network <net> --shell sh --output deploy.sh`로 만들고, `deploy.sh`를 열어 `--prop:bp.*`, `--net:Management=`, `--deploymentOption=<토폴로지>-<슬롯>`이 서버마다 있고 **비밀번호·암호문구 값이 없는지** 확인합니다.
 2. `sh deploy.sh` 실행: 서버마다 vCenter 비밀번호를 묻는지, 배포 옵션이 맞게 선택되는지, `--prop`이 거절되지 않는지. 배포 뒤 vCenter에서 속성 값이 입력대로인지.
-3. 암호문구 환경 변수 방식: `--passphrase-env`로 만들고 `read -rs BP_SITE_PASSPHRASE; export BP_SITE_PASSPHRASE` 후 실행해 `bp.site_passphrase`가 전달되는지(값은 붙이지 않음).
+3. 암호문구: 스크립트에 암호문구가 없고(D-74), seed ISO `site-passphrase`로 넣었을 때 VM 안에서 읽히는지. `--passphrase-env`를 주면 거절되는지.
 4. 긴 사이트 코드: 사이트 코드 길이가 OVF 속성 길이 제한(OI-11)에 걸리는지, 걸리면 어느 길이인지.
 5. Windows: 같은 명령을 `--shell cmd`, `--shell powershell`로 만들어 PC에서 실행. 30대 규모에서 `cmd`는 한 줄 8191자 제한에 걸리므로 `sh`/`powershell`을 써야 하는지 확인.
 6. `--add-node`의 SSH 이미지 확인: `--image-release`를 주지 않고 `bp-cluster-join --add-node <이름>`을 실행했을 때 새 서버의 `/etc/bp-image-release`를 키 인증으로 읽는지(비밀번호 입력 요구 없음).
@@ -482,3 +482,12 @@ curl -k -sS -o /dev/null -w '%{http_code}\n' https://<VIP>/agentdesktop
 
 ### Windows exe
 - `pyinstaller manager/packaging/manager.spec`로 빌드, Python 없는 PC에서 실행, 다른 PC 접속 거부(T-22). 빌드 절차는 `manager/packaging/BUILD.md`.
+
+## 16. 3단계 qa 수정 후 추가 확인
+
+1. `bp-cluster-join --add-node <새 이름> --answer <늘어난 응답 파일> --check`: 임시 inventory로 돌고 `/etc/bp-deploy`의 파일이 바뀌지 않는지.
+2. 증설이 도중에 실패한 뒤 같은 명령을 다시 실행: `/etc/bp-deploy/add-node-pending.json` 덕분에 다시 진행되고, 성공하면 그 파일이 지워지는지.
+3. 기존 서버 이름을 `--add-node`에 주면 V-27로 멈추고 서비스가 재시작되지 않는지(J90이 남긴 `/var/lib/bp-deploy/markers/cluster-joined` 확인).
+4. 새 VM끼리는 지문이 같고 컨트롤러와는 달라도 add-node J00을 통과하는지(D-72).
+5. VMware 증설(rtp3): 배포 옵션 `ha6-lab-rtp1`이 골라지고 VM 안에서 `bp.answer_b64`, `bp.node_name`이 읽히는지. ledger에 `instance_uuid`가 채워지는지.
+6. DRS anti-affinity를 켠 상태에서 db2를 다시 만들면 `bp-<site>-config-db` 규칙에 다시 들어가는지.
