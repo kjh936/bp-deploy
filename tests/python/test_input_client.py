@@ -104,22 +104,15 @@ def test_ha6_lab_batch(tmp_path: Path) -> None:
 def test_no_secret_in_the_script(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BP_SITE_PASSPHRASE", PASSPHRASE)
     for shell in client.SHELLS:
-        rc, script = batch("ha6-lab", "--passphrase-env", "--shell", shell, tmp_path=tmp_path)
+        rc, script = batch("ha6-lab", "--shell", shell, tmp_path=tmp_path)
         assert rc == 0 and PASSPHRASE not in script
-        assert "BP_SITE_PASSPHRASE" in script
+        assert "site_passphrase" not in script.replace("No site passphrase", "")
         assert not re.search(r"://[^/@\s]*:[^/@\s]*@", script)  # no user:password@ URL
 
 
-def test_passphrase_env_rendering(tmp_path: Path) -> None:
-    _, sh = batch("single", "--passphrase-env", "MY_PASS", tmp_path=tmp_path)
-    assert ': "${MY_PASS:?' in sh and "--prop:bp.site_passphrase=\"${MY_PASS}\"" in sh
-    assert "--prop:bp.site_passphrase_confirm=" in sh
-    _, cmd = batch("single", "--passphrase-env", "MY_PASS", "--shell", "cmd", tmp_path=tmp_path)
-    assert '"--prop:bp.site_passphrase=%MY_PASS%"' in cmd and "if errorlevel 1" in cmd
-    _, ps = batch("single", "--passphrase-env", "MY_PASS", "--shell", "powershell", tmp_path=tmp_path)
-    assert '"--prop:bp.site_passphrase=$env:MY_PASS"' in ps and ps.count("& ") == 1
-    _, default = batch("single", "--passphrase-env", tmp_path=tmp_path)
-    assert "BP_SITE_PASSPHRASE" in default
+def test_passphrase_env_option_is_gone(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit):
+        batch("single", "--passphrase-env", "MY_PASS", tmp_path=tmp_path)
 
 
 def test_single_and_ha16_max(tmp_path: Path) -> None:
@@ -444,3 +437,27 @@ def test_exec_deleter_contract() -> None:
     assert seen == [["helper", "--x", "delete", "vc-01", "vm", "vm-1"]]
     with pytest.raises(client.DeleteError, match="last line"):
         d.delete("vm", "vm-2")
+
+
+def test_slot_cleanup_after_join_only_for_open_add_node(tmp_path: Path) -> None:
+    """D-73: after cluster_join_started only unfinished add-node resources may be cleaned by slot."""
+    ledger = make_ledger(tmp_path, cluster_join_started=True)
+    doc = json.loads(ledger.read_text())
+    with pytest.raises(client.BpError):
+        client.plan_cleanup(doc, "db1")  # deploy-created slot: refused
+    for r in doc["resources"]:
+        if r["slot"] == "db1":
+            r["added_by"] = "add_node"
+    assert [r["kind"] for r in client.plan_cleanup(doc, "db1")] == ["vm", "seed_iso", "disk"]
+    for r in doc["resources"]:
+        if r["slot"] == "db1":
+            r["add_node_done"] = True
+    with pytest.raises(client.BpError):
+        client.plan_cleanup(doc, "db1")  # finished add-node: refused
+    with pytest.raises(client.BpError):
+        client.plan_cleanup(doc, None)  # full cleanup stays refused
+
+
+def test_slot_cleanup_before_join_unchanged(tmp_path: Path) -> None:
+    doc = json.loads(make_ledger(tmp_path).read_text())
+    assert client.plan_cleanup(doc, "db1")

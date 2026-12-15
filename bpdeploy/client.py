@@ -11,10 +11,8 @@ Subcommands (`bp-deploy-client --ovftool-batch ...` is the same as `ovftool-batc
 
 Secrets: no password is ever written into a command line or a generated file.
   * the vCenter/ESXi password is not in the vi:// URL; ovftool asks for it.
-  * the site passphrase is left out by default (deliver it with the seed ISO `site-passphrase` file, D-43).
-    `--passphrase-env NAME` adds `--prop:bp.site_passphrase=` taken from the environment variable NAME when the
-    generated script runs: the file holds only the variable name, never the value (the value is visible in the
-    process list of the operator PC while ovftool runs).
+  * the site passphrase is never put into a command (ovftool would show it in the process list, D-74): deliver
+    it with the seed ISO `site-passphrase` file or the wizard.
 """
 
 from __future__ import annotations
@@ -46,7 +44,6 @@ OVF_NETWORK = "Management"  # NetworkSection name of packaging/bp.ovf.j2
 OVF_PROP_WARN_LEN = 16000
 CMD_LINE_LIMIT = 8000  # Windows cmd.exe limit is 8191 characters
 SHELLS = ("sh", "cmd", "powershell")
-DEFAULT_PASSPHRASE_ENV = "BP_SITE_PASSPHRASE"
 _URL_PASSWORD = re.compile(r"^[a-z]+://[^/@]*:[^/@]*@", re.I)
 
 
@@ -188,7 +185,6 @@ def ovftool_commands(
     datastore: str,
     network: str,
     cluster_networks: dict[str, str] | None = None,
-    passphrase_env: str | None = None,
     power_on: bool = False,
     ssl_fingerprint: str | None = None,
     ovftool: str = OVFTOOL,
@@ -220,9 +216,6 @@ def ovftool_commands(
                 args.append("--powerOn")
             for key, value in _vmware_props(site, host, host["name"], code, wizard_hosts):
                 args.append(f"--prop:{key}={value}")
-            if passphrase_env:
-                for key in ("bp.site_passphrase", "bp.site_passphrase_confirm"):
-                    args.append((f"--prop:{key}=", EnvRef(passphrase_env)))
             args += [ova, target]
             out.append({"cluster": cname, "name": host["name"], "slot": slot, "args": args})
     return out
@@ -253,7 +246,7 @@ def _quote_ps(token: Token) -> str:
     return "'" + token.replace("'", "''") + "'"
 
 
-def render_script(commands: list[dict[str, Any]], shell: str = "sh", *, passphrase_env: str | None = None) -> str:
+def render_script(commands: list[dict[str, Any]], shell: str = "sh") -> str:
     """The commands as a script. Contains no password and no passphrase value."""
     if shell not in SHELLS:
         raise ValueError(shell)
@@ -264,10 +257,7 @@ def render_script(commands: list[dict[str, Any]], shell: str = "sh", *, passphra
         "ovftool asks for the vCenter/ESXi password for every command (it is not in the vi:// URL).",
         "Data disks are not part of the OVA: add them in vSphere before the first power on.",
     ]
-    if passphrase_env:
-        notes.append(f"The site passphrase is read from the environment variable {passphrase_env} when this runs.")
-    else:
-        notes.append("No site passphrase here: use a seed ISO with a site-passphrase file (or secrets.input.yaml).")
+    notes.append("No site passphrase here: use a seed ISO with a site-passphrase file (or secrets.input.yaml).")
     lines: list[str] = []
     if shell == "sh":
         lines += ["#!/bin/sh", "set -eu"]
@@ -276,13 +266,6 @@ def render_script(commands: list[dict[str, Any]], shell: str = "sh", *, passphra
     else:
         lines += ["$ErrorActionPreference = 'Stop'"]
     lines += [rem + n for n in notes]
-    if passphrase_env:
-        if shell == "sh":
-            lines.append(f': "${{{passphrase_env}:?set {passphrase_env} before running this script}}"')
-        elif shell == "cmd":
-            lines.append(f'if "%{passphrase_env}%"=="" (echo set {passphrase_env} first & exit /b 3)')
-        else:
-            lines.append(f"if (-not $env:{passphrase_env}) {{ Write-Error 'set {passphrase_env} first'; exit 3 }}")
     for cmd in commands:
         lines.append("")
         lines.append(f"{rem}{cmd['cluster']} / {cmd['name']}" + (f" ({cmd['slot']})" if cmd.get("slot") else ""))
@@ -327,7 +310,6 @@ def ovftool_batch_main(args: argparse.Namespace) -> int:
         datastore=args.datastore,
         network=args.network,
         cluster_networks=nets,
-        passphrase_env=args.passphrase_env,
         power_on=args.power_on,
         ssl_fingerprint=args.ssl_fingerprint,
         ovftool=args.ovftool,
@@ -338,7 +320,7 @@ def ovftool_batch_main(args: argparse.Namespace) -> int:
                 f"WARN {cmd['name']}: 토폴로지 슬롯을 알 수 없어 --deploymentOption을 넣지 않았습니다(custom). "
                 "OVA의 기본 배포 옵션이 쓰입니다.\n"
             )
-    script = render_script(commands, args.shell, passphrase_env=args.passphrase_env)
+    script = render_script(commands, args.shell)
     code_len = len(site_code(answer))
     if code_len > OVF_PROP_WARN_LEN:
         sys.stderr.write(
@@ -529,8 +511,22 @@ def plan_cleanup(ledger: dict, slot: str | None = None) -> list[dict]:
     live = [r for r in ledger["resources"] if isinstance(r, dict) and r.get("state") in LIVE_STATES]
     if slot is not None:
         live = [r for r in live if r.get("slot") == slot]
+        if ledger.get("cluster_join_started"):
+            # D-73: after cluster-join only a new VM of an unfinished add-node may be cleaned (seed ISO always)
+            blocked = [r for r in live if r.get("kind") != "seed_iso" and not _add_node_open(r)]
+            if blocked:
+                raise BpError(
+                    EXIT_STEP_FAILED,
+                    f"클러스터 구성(cluster-join)이 이미 시작되어 슬롯 '{slot}'을(를) 정리할 수 없습니다.",
+                    "증설 도중 실패한 새 VM(added_by: add_node)만 정리할 수 있습니다. "
+                    "나머지는 배포 관리자에서 실패 단계부터 [이어서 하기]를 쓰세요.",
+                )
     live.sort(key=lambda r: (DELETE_ORDER.get(str(r.get("kind")), 9), -_serial(r)))
     return live
+
+
+def _add_node_open(resource: dict) -> bool:
+    return resource.get("added_by") == "add_node" and resource.get("add_node_done") is not True
 
 
 def _serial(resource: dict) -> int:
@@ -633,13 +629,6 @@ def build_parser() -> argparse.ArgumentParser:
     ov.add_argument("--network", required=True, help="관리 네트워크(포트 그룹) 이름")
     ov.add_argument(
         "--cluster-network", action="append", metavar="CLUSTER=NET", help="클러스터별 네트워크(여러 번 가능)"
-    )
-    ov.add_argument(
-        "--passphrase-env",
-        nargs="?",
-        const=DEFAULT_PASSPHRASE_ENV,
-        metavar="VAR",
-        help=f"사이트 암호문구를 환경 변수(기본 {DEFAULT_PASSPHRASE_ENV})에서 읽어 넣음. 없으면 암호문구는 명령에 넣지 않음",
     )
     ov.add_argument("--shell", choices=SHELLS, default="powershell" if os.name == "nt" else "sh", help="출력 형식")
     ov.add_argument("--power-on", action="store_true", help="배포 후 전원 켜기(--powerOn)")
