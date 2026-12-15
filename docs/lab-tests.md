@@ -491,3 +491,6 @@ curl -k -sS -o /dev/null -w '%{http_code}\n' https://<VIP>/agentdesktop
 4. 새 VM끼리는 지문이 같고 컨트롤러와는 달라도 add-node J00을 통과하는지(D-72).
 5. VMware 증설(rtp3): 배포 옵션 `ha6-lab-rtp1`이 골라지고 VM 안에서 `bp.answer_b64`, `bp.node_name`이 읽히는지. ledger에 `instance_uuid`가 채워지는지.
 6. DRS anti-affinity를 켠 상태에서 db2를 다시 만들면 `bp-<site>-config-db` 규칙에 다시 들어가는지.
+7. 새 VM에 `/var/lib/bp-deploy/markers/cluster-joined`가 생기고, 같은 이름으로 `--add-node`를 다시 실행하면 "이미 끝남"(0) 또는 V-27로 멈추는지.
+8. `bp-cluster-join --abandon-add-node <이름>`: (가) 꺼진 VM(표식 없음으로 봄)이면 컨트롤러의 answer.yaml·inventory·`add-node-pending.json`에서 빠지는지, (나) 표식이 있는 VM이면 V-27(2)로 거절되는지. 배포 관리자 [증설 포기] 뒤 VM이 "실패한 VM만 다시 만들기" 확인 절차로만 지워지는지.
+9. 배포 관리자: 증설로 들어간 VM에 대해 이어서 하기·재시도·슬롯 정리가 409 `already_joined`, 새 VM을 끈 상태에서 슬롯 정리가 409 `join_state_unknown`인지. 마법사 경로 클러스터에서 증설 check가 통과하는지(컨트롤러 answer.yaml 사용, D-78).
